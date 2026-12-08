@@ -9,15 +9,210 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "RadarPolarizacao/1.3 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "RadarPolarizacao/2.0 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
 
-st.set_page_config(page_title="Radar Bibliográfico: Polarização Política", layout="wide")
-st.title("Radar Bibliográfico: Polarização Política")
+st.set_page_config(
+    page_title="RADAR // POLARIZAÇÃO POLÍTICA",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# --- ESTILO BAUHAUS MINIMALISTA & FUNCIONAL ---
 st.markdown(
-    "Catálogo curado de **300 periódicos** (100 por bloco, ordenados por impacto) com busca multi-base e exportação de referências."
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap');
+
+    :root {
+        --bg-paper: #F4F1EA;
+        --bg-card: #FFFFFF;
+        --bg-side: #EAE5D9;
+        --ink: #121212;
+        --muted: #4A4A4A;
+        --bauhaus-red: #D9381E;
+        --bauhaus-blue: #1D4E89;
+        --bauhaus-yellow: #E6B800;
+    }
+
+    html, body, [class*="css"] {
+        font-family: 'Space Grotesk', sans-serif;
+        color: var(--ink);
+        background-color: var(--bg-paper);
+    }
+
+    .stApp {
+        background-color: var(--bg-paper);
+    }
+
+    /* Sidebar Bauhaus */
+    section[data-testid="stSidebar"] {
+        background-color: var(--bg-side);
+        border-right: 3px solid var(--ink);
+    }
+    section[data-testid="stSidebar"] * {
+        border-radius: 0px !important;
+    }
+
+    /* Remove cantos arredondados globalmente */
+    div[data-testid="stExpander"],
+    div[data-testid="stMetric"],
+    .stButton > button,
+    .stDownloadButton > button,
+    input, select, textarea {
+        border-radius: 0px !important;
+    }
+
+    /* Cabeçalho Geométrico Bauhaus */
+    .bauhaus-header {
+        display: grid;
+        grid-template-columns: 18px 18px 18px 1fr;
+        border: 3px solid var(--ink);
+        background: var(--bg-card);
+        margin-bottom: 1.5rem;
+    }
+    .bh-red { background: var(--bauhaus-red); border-right: 2px solid var(--ink); }
+    .bh-blue { background: var(--bauhaus-blue); border-right: 2px solid var(--ink); }
+    .bh-yellow { background: var(--bauhaus-yellow); border-right: 3px solid var(--ink); }
+    .bh-title-box {
+        padding: 1.25rem 1.5rem;
+    }
+    .bh-kicker {
+        font-family: 'IBM Plex Mono', monospace;
+        font-size: 0.75rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin-bottom: 0.25rem;
+    }
+    .bh-title {
+        font-size: 2.05rem;
+        font-weight: 700;
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+        text-transform: uppercase;
+        margin: 0;
+        color: var(--ink);
+    }
+    .bh-sub {
+        font-size: 0.92rem;
+        color: var(--muted);
+        margin-top: 0.45rem;
+    }
+
+    /* Cards de Métricas */
+    div[data-testid="stMetric"] {
+        background-color: var(--bg-card);
+        border: 2px solid var(--ink);
+        padding: 0.9rem 1.1rem;
+        box-shadow: 4px 4px 0px var(--ink);
+    }
+    div[data-testid="stMetricLabel"] {
+        font-family: 'IBM Plex Mono', monospace;
+        text-transform: uppercase;
+        font-size: 0.75rem;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+    }
+    div[data-testid="stMetricValue"] {
+        font-weight: 700;
+        font-size: 1.85rem;
+        color: var(--ink);
+    }
+
+    /* Expanders / Fichas Bibliográficas */
+    div[data-testid="stExpander"] {
+        background-color: var(--bg-card);
+        border: 2px solid var(--ink);
+        margin-bottom: 0.65rem;
+        box-shadow: 3px 3px 0px var(--ink);
+    }
+    div[data-testid="stExpander"] summary {
+        font-weight: 600;
+        font-size: 0.98rem;
+        padding: 0.75rem 1rem;
+    }
+    div[data-testid="stExpander"] summary:hover {
+        background-color: #FAF8F3;
+    }
+
+    /* Botões Bauhaus */
+    .stButton > button, .stDownloadButton > button {
+        background-color: var(--bg-card);
+        color: var(--ink);
+        border: 2px solid var(--ink);
+        font-family: 'IBM Plex Mono', monospace;
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 0.45rem 0.9rem;
+        box-shadow: 3px 3px 0px var(--ink);
+        transition: transform 0.08s ease, box-shadow 0.08s ease;
+    }
+    .stButton > button:hover, .stDownloadButton > button:hover {
+        background-color: var(--bauhaus-yellow);
+        color: var(--ink);
+        border-color: var(--ink);
+        transform: translate(1px, 1px);
+        box-shadow: 2px 2px 0px var(--ink);
+    }
+
+    /* Badges internos */
+    .bh-meta-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+        font-family: 'IBM Plex Mono', monospace;
+        font-size: 0.76rem;
+    }
+    .bh-tag {
+        border: 1.5px solid var(--ink);
+        padding: 0.15rem 0.5rem;
+        background: var(--bg-paper);
+        font-weight: 600;
+    }
+    .bh-tag-oa {
+        background: var(--bauhaus-blue);
+        color: #FFFFFF;
+        border: 1.5px solid var(--ink);
+        padding: 0.15rem 0.5rem;
+        font-weight: 600;
+    }
+    .bh-status-strip {
+        border-left: 5px solid var(--bauhaus-red);
+        background: var(--bg-card);
+        border-top: 1.5px solid var(--ink);
+        border-right: 1.5px solid var(--ink);
+        border-bottom: 1.5px solid var(--ink);
+        padding: 0.5rem 0.9rem;
+        font-family: 'IBM Plex Mono', monospace;
+        font-size: 0.78rem;
+        margin-bottom: 1rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# --- CABEÇALHO BAUHAUS ---
+st.markdown(
+    """
+    <div class="bauhaus-header">
+        <div class="bh-red"></div>
+        <div class="bh-blue"></div>
+        <div class="bh-yellow"></div>
+        <div class="bh-title-box">
+            <div class="bh-kicker">ÍNDICE BIBLIOGRÁFICO // COMUNICAÇÃO & CIÊNCIA POLÍTICA</div>
+            <h1 class="bh-title">Radar: Polarização Política</h1>
+            <div class="bh-sub">Monitoramento multi-base (OpenAlex, Semantic Scholar, Crossref) com curadoria de 300 periódicos e exportação APA 7 / BibTeX.</div>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
 TODOS_PERIODICOS = {
@@ -79,7 +274,6 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     if oa_only:
         filtros.append("is_oa:true")
     if issns_tuple:
-        # Limita a 50 ISSNs por chamada na URL para evitar erro de comprimento de query
         issns_recorte = list(issns_tuple)[:50]
         filtros.append("primary_location.source.issn:" + "|".join(issns_recorte))
 
@@ -235,7 +429,7 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
     return pd.DataFrame(lista_papers)
 
 
-@st.cache_data(ttl=3600, show_spinner="Buscando artigos nas bases acadêmicas...")
+@st.cache_data(ttl=3600, show_spinner="Consultando bases bibliográficas...")
 def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revistas_tuple, fonte_preferida):
     query_limpa = query.replace('"', "").strip()
     erros = []
@@ -281,8 +475,9 @@ def filtrar_relevancia_tematica(df, filtrar_foco=True, excluir_ruido_tecnico=Tru
     return df[mask].reset_index(drop=True)
 
 
+# --- BARRA LATERAL ---
 with st.sidebar:
-    st.header("Parâmetros de Busca")
+    st.markdown("### 01 // CONSULTA")
     termo = st.text_input(
         "Termos de busca",
         value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política")',
@@ -299,35 +494,37 @@ with st.sidebar:
         ],
     )
 
-    st.subheader("Filtro de Periódicos (100 por bloco)")
+    st.markdown("---")
+    st.markdown("### 02 // PERIÓDICOS")
     escopo_revistas = st.radio(
-        "Selecione o recorte:",
+        "Bloco editorial:",
         options=[
             "Base geral (todos os periódicos)",
-            "Comunicação Política & Plataformas (100)",
-            "Ciência Política & Comparada (100)",
-            "América Latina — Brasil & Argentina (100)",
+            "Comunicação Política & Plataformas",
+            "Ciência Política & Comparada",
+            "América Latina (Brasil & Argentina)",
             "Seleção personalizada",
         ],
     )
 
     top_n_bloco = st.select_slider(
-        "Faixa de impacto no bloco escolhido:",
-        options=[15, 30, 50, 100],
-        value=50,
+        "Ranking de impacto no bloco:",
+        options=[5, 10, 15, 25, 100],
+        value=10,
+        format_func=lambda x: "Todos os 100 do bloco" if x == 100 else f"Top {x}",
     )
 
     issns_ativos = []
     nomes_ativos = []
-    if escopo_revistas == "Comunicação Política & Plataformas (100)":
+    if escopo_revistas == "Comunicação Política & Plataformas":
         recorte = BLOCO_COM_PLATAFORMAS[:top_n_bloco]
         nomes_ativos = [n for n, _ in recorte]
         issns_ativos = [i for _, i in recorte]
-    elif escopo_revistas == "Ciência Política & Comparada (100)":
+    elif escopo_revistas == "Ciência Política & Comparada":
         recorte = BLOCO_CIENCIA_POLITICA_INT[:top_n_bloco]
         nomes_ativos = [n for n, _ in recorte]
         issns_ativos = [i for _, i in recorte]
-    elif escopo_revistas == "América Latina — Brasil & Argentina (100)":
+    elif escopo_revistas == "América Latina (Brasil & Argentina)":
         recorte = BLOCO_AMERICA_LATINA[:top_n_bloco]
         nomes_ativos = [n for n, _ in recorte]
         issns_ativos = [i for _, i in recorte]
@@ -346,6 +543,8 @@ with st.sidebar:
         nomes_ativos = revistas_escolhidas
         issns_ativos = [TODOS_PERIODICOS[r] for r in revistas_escolhidas]
 
+    st.markdown("---")
+    st.markdown("### 03 // CONTROLE")
     ordenacao = st.selectbox(
         "Ordenar por:",
         options=["cited_by_count:desc", "publication_date:desc", "relevance_score:desc"],
@@ -356,11 +555,10 @@ with st.sidebar:
         }[x],
     )
 
-    st.subheader("Refinamento Temático")
-    exigir_foco_polarizacao = st.checkbox("Exigir termo de polarização / política (z e s)", value=True)
-    bloquear_ruido_tecnico = st.checkbox("Excluir termos de física / engenharia", value=True)
+    exigir_foco_polarizacao = st.checkbox("Exigir foco em polarização (z/s)", value=True)
+    bloquear_ruido_tecnico = st.checkbox("Excluir ruído de física/engenharia", value=True)
     apenas_oa = st.checkbox("Apenas Acesso Aberto (PDF)", value=False)
-    limite = st.number_input("Quantidade de artigos", min_value=10, max_value=100, value=25)
+    limite = st.number_input("Limite de artigos", min_value=10, max_value=100, value=25)
 
 df_bruto, base_usada, erros_ocorridos = buscar_papers(
     termo,
@@ -379,24 +577,46 @@ df = filtrar_relevancia_tematica(
     excluir_ruido_tecnico=bloquear_ruido_tecnico,
 )
 
+# --- PAINEL PRINCIPAL ---
 if not df.empty:
-    st.caption(
-        f"Base: **{base_usada}** | Periódicos ativos no filtro: **{len(nomes_ativos) if nomes_ativos else 'Todos'}** | "
-        f"Exibindo **{len(df)}** de **{len(df_bruto)}** artigos."
+    escopo_txt = f"{len(nomes_ativos)} periódicos selecionados" if nomes_ativos else "Base aberta"
+    st.markdown(
+        f'<div class="bh-status-strip">FONTE: <strong>{base_usada.upper()}</strong> &nbsp;|&nbsp; '
+        f'ESCOPO: <strong>{escopo_txt.upper()}</strong> &nbsp;|&nbsp; '
+        f'FILTRADOS: <strong>{len(df)} DE {len(df_bruto)}</strong></div>',
+        unsafe_allow_html=True,
     )
+
     col1, col2, col3 = st.columns(3)
     col1.metric("Artigos Filtrados", len(df))
     col2.metric("Média de Citações", round(df["Citações"].mean(), 1))
     col3.metric("Com PDF Aberto", len(df[df["Acesso Aberto"] == "Sim"]))
 
-    st.divider()
+    st.markdown("<br>", unsafe_allow_html=True)
 
     for idx, row in df.iterrows():
-        with st.expander(f"[{row['Ano']}] {row['Título']} — ({row['Citações']} citações)"):
+        with st.expander(f"[{row['Ano']}] {row['Título']}  —  {row['Citações']} citações"):
+            oa_badge = (
+                '<span class="bh-tag-oa">PDF ABERTO</span>'
+                if row["Acesso Aberto"] == "Sim"
+                else '<span class="bh-tag">ACESSO RESTRITO</span>'
+            )
+            st.markdown(
+                f"""
+                <div class="bh-meta-bar">
+                    <span class="bh-tag">ANO: {row['Ano']}</span>
+                    <span class="bh-tag">CITAÇÕES: {row['Citações']}</span>
+                    <span class="bh-tag">{row['Periódico']}</span>
+                    {oa_badge}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
             st.markdown(f"**Autores:** {row['Autores']}")
-            st.markdown(f"**Periódico:** *{row['Periódico']}* | **DOI:** {row['DOI']}")
+            if row["DOI"]:
+                st.markdown(f"**DOI:** [{row['DOI']}]({row['DOI']})")
             if row["Link PDF"]:
-                st.markdown(f"[Acessar PDF / Texto Completo]({row['Link PDF']})")
+                st.markdown(f"**Texto Completo:** [Abrir PDF]({row['Link PDF']})")
             st.write("**Resumo:**", row["Abstract"])
 
             if row["DOI"]:
@@ -408,20 +628,20 @@ if not df.empty:
                     if st.button("Gerar BibTeX", key=f"bib_{idx}"):
                         st.code(obter_citacao(row["DOI"], "bibtex"), language="bibtex")
 
-    st.divider()
-    st.subheader("Exportação em Lote")
+    st.markdown("---")
+    st.markdown("### EXPORTAÇÃO EM LOTE")
 
     col_exp1, col_exp2 = st.columns(2)
     with col_exp1:
         csv = df.to_csv(index=False).encode("utf-8")
         st.download_button(
-            label="Baixar Tabela Completa (CSV)",
+            label="Baixar Tabela (CSV)",
             data=csv,
             file_name="radar_polarizacao.csv",
             mime="text/csv",
         )
     with col_exp2:
-        if st.button("Compilar Arquivo .bib (Top 10 com DOI)"):
+        if st.button("Compilar .bib (Top 10 com DOI)"):
             dois_validos = [d for d in df["DOI"].tolist() if d][:10]
             bib_completo = "\n\n".join(obter_citacao(d, "bibtex") for d in dois_validos)
             st.download_button(
@@ -434,7 +654,7 @@ else:
     if erros_ocorridos:
         st.warning(
             f"Falha de conexão nas bases tentadas ({', '.join(erros_ocorridos)}). "
-            "Tente trocar a base na barra lateral ou simplificar o termo de busca."
+            "Tente trocar a base na barra lateral ou ajustar o recorte de periódicos."
         )
     else:
         st.warning("Nenhum artigo encontrado com esses critérios.")

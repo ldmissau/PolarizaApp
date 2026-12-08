@@ -1,19 +1,17 @@
 import streamlit as st
 import pandas as pd
 import requests
-import pyalex
-from pyalex import Works
-
-pyalex.config.email = "lucas.missau@ufsm.br"
-pyalex.config.user_agent = "RadarPolarizacao/1.0 (mailto:lucas.missau@ufsm.br)"
 
 HEADERS_API = {
-    "User-Agent": "RadarPolarizacao/1.0 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "RadarPolarizacao/1.1 (mailto:lucas.missau@ufsm.br)"
 }
+
+# Lê a chave do OpenAlex dos Secrets do Streamlit, se configurada
+OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
 
 st.set_page_config(page_title="Radar Bibliográfico: Polarização Política", layout="wide")
 st.title("Radar Bibliográfico: Polarização Política")
-st.markdown("Monitoramento via **OpenAlex** por blocos de periódicos e exportação via **Crossref**.")
+st.markdown("Monitoramento bibliográfico multi-base (**OpenAlex**, **Semantic Scholar** e **Crossref**).")
 
 # --- BLOCOS DE PERIÓDICOS (NOME -> ISSN) ---
 BLOCO_COM_PLATAFORMAS = {
@@ -59,7 +57,7 @@ TODOS_PERIODICOS = {
 }
 
 
-# --- FUNÇÃO DE EXPORTAÇÃO VIA CROSSREF ---
+# --- EXPORTAÇÃO VIA CROSSREF ---
 @st.cache_data(ttl=86400)
 def obter_citacao(doi_url, estilo="bibtex"):
     if not doi_url:
@@ -72,7 +70,7 @@ def obter_citacao(doi_url, estilo="bibtex"):
         "Accept": "application/x-bibtex" if estilo == "bibtex" else "text/x-bibliography; style=apa",
     }
     try:
-        r = requests.get(url, headers=headers, timeout=8)
+        r = requests.get(url, headers=headers, timeout=10)
         if r.status_code == 200:
             return r.text.strip()
         return "Formato não retornado pelo Crossref."
@@ -80,7 +78,35 @@ def obter_citacao(doi_url, estilo="bibtex"):
         return "Erro de conexão com o Crossref."
 
 
-def _montar_dataframe_openalex(resultados):
+# --- CONECTOR 1: OPENALEX ---
+def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
+    campo, direcao = sort_by.split(":")
+    filtros = [f"publication_year:>{year - 1}"]
+    if oa_only:
+        filtros.append("is_oa:true")
+    if issns_tuple:
+        filtros.append("primary_location.source.issn:" + "|".join(issns_tuple))
+
+    params = {
+        "search": query,
+        "filter": ",".join(filtros),
+        "per-page": min(int(limit), 100),
+        "mailto": "lucas.missau@ufsm.br",
+    }
+    if OPENALEX_API_KEY:
+        params["api_key"] = OPENALEX_API_KEY
+    if campo != "relevance_score":
+        params["sort"] = f"{campo}:{direcao}"
+
+    resp = requests.get(
+        "https://api.openalex.org/works",
+        params=params,
+        headers=HEADERS_API,
+        timeout=12,
+    )
+    resp.raise_for_status()
+    resultados = resp.json().get("results", [])
+
     lista_papers = []
     for w in resultados:
         autores = [a["author"]["display_name"] for a in w.get("authorships", [])[:4]]
@@ -109,66 +135,148 @@ def _montar_dataframe_openalex(resultados):
             "Acesso Aberto": "Sim" if w.get("open_access", {}).get("is_oa") else "Não",
             "Link PDF": w.get("open_access", {}).get("oa_url", ""),
             "Abstract": abstract if abstract else "Resumo não disponível na base.",
+            "Fonte": "OpenAlex",
         })
     return pd.DataFrame(lista_papers)
 
 
-@st.cache_data(ttl=3600, show_spinner="Consultando OpenAlex...")
-def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple=()):
-    campo, direcao = sort_by.split(":")
+# --- CONECTOR 2: SEMANTIC SCHOLAR ---
+def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revistas):
+    url = "https://api.semanticscholar.org/graph/v1/paper/search"
+    params = {
+        "query": query,
+        "year": f"{year}-2026",
+        "limit": min(int(limit), 100),
+        "fields": "title,authors,year,venue,citationCount,externalIds,isOpenAccess,openAccessPdf,abstract",
+    }
+    if oa_only:
+        params["openAccessPdf"] = ""
+    if nomes_revistas:
+        params["venue"] = ",".join(nomes_revistas)
+
+    resp = requests.get(url, params=params, headers=HEADERS_API, timeout=15)
+    resp.raise_for_status()
+    dados = resp.json().get("data", [])
+
+    lista_papers = []
+    for p in dados:
+        autores_raw = p.get("authors") or []
+        autores = [a.get("name", "") for a in autores_raw[:4]]
+        autores_str = ", ".join(autores) + (" et al." if len(autores_raw) > 4 else "")
+
+        doi_raw = (p.get("externalIds") or {}).get("DOI", "")
+        doi_url = f"https://doi.org/{doi_raw}" if doi_raw else ""
+        pdf_info = p.get("openAccessPdf") or {}
+
+        lista_papers.append({
+            "Título": p.get("title") or "Sem título",
+            "Autores": autores_str or "Autor não informado",
+            "Ano": p.get("year") or year,
+            "Periódico": p.get("venue") or "Periódico / Repositório",
+            "Citações": p.get("citationCount") or 0,
+            "DOI": doi_url,
+            "Acesso Aberto": "Sim" if p.get("isOpenAccess") else "Não",
+            "Link PDF": pdf_info.get("url", ""),
+            "Abstract": p.get("abstract") or "Resumo não disponível na base.",
+            "Fonte": "Semantic Scholar",
+        })
+
+    df = pd.DataFrame(lista_papers)
+    if not df.empty:
+        if sort_by == "cited_by_count:desc":
+            df = df.sort_values(by="Citações", ascending=False)
+        elif sort_by == "publication_date:desc":
+            df = df.sort_values(by=["Ano", "Citações"], ascending=[False, False])
+    return df
+
+
+# --- CONECTOR 3: CROSSREF (BACKUP FINAL) ---
+def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
+    url = "https://api.crossref.org/works"
+    filtros = [f"from-pub-date:{year}-01-01", "type:journal-article"]
+    for issn in issns_tuple:
+        filtros.append(f"issn:{issn}")
+
+    sort_map = {
+        "cited_by_count:desc": "is-referenced-by-count",
+        "publication_date:desc": "published",
+        "relevance_score:desc": "relevance",
+    }
+
+    params = {
+        "query": query,
+        "filter": ",".join(filtros),
+        "rows": min(int(limit), 100),
+        "sort": sort_map.get(sort_by, "relevance"),
+        "order": "desc",
+    }
+
+    resp = requests.get(url, params=params, headers=HEADERS_API, timeout=15)
+    resp.raise_for_status()
+    items = resp.json().get("message", {}).get("items", [])
+
+    lista_papers = []
+    for item in items:
+        autores_raw = item.get("author") or []
+        autores = [f"{a.get('given', '')} {a.get('family', '')}".strip() for a in autores_raw[:4]]
+        autores_str = ", ".join(autores) + (" et al." if len(autores_raw) > 4 else "")
+
+        titulo_list = item.get("title") or ["Sem título"]
+        revista_list = item.get("container-title") or ["Periódico"]
+        issued = (item.get("issued") or {}).get("date-parts", [[year]])
+        ano_pub = issued[0][0] if issued and issued[0] else year
+        doi_raw = item.get("DOI", "")
+
+        abstract_raw = item.get("abstract", "")
+        abstract_limpo = (
+            abstract_raw.replace("<jats:p>", "")
+            .replace("</jats:p>", " ")
+            .replace("<jats:sec>", "")
+            .replace("</jats:sec>", "")
+            .strip()
+        )
+
+        lista_papers.append({
+            "Título": titulo_list[0],
+            "Autores": autores_str or "Autor não informado",
+            "Ano": ano_pub,
+            "Periódico": revista_list[0],
+            "Citações": item.get("is-referenced-by-count", 0),
+            "DOI": f"https://doi.org/{doi_raw}" if doi_raw else "",
+            "Acesso Aberto": "Não",
+            "Link PDF": "",
+            "Abstract": abstract_limpo if abstract_limpo else "Resumo não disponível na base.",
+            "Fonte": "Crossref",
+        })
+    return pd.DataFrame(lista_papers)
+
+
+@st.cache_data(ttl=3600, show_spinner="Buscando artigos nas bases acadêmicas...")
+def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revistas_tuple, fonte_preferida):
     query_limpa = query.replace('"', "").strip()
+    erros = []
 
-    # 1. Tentativa via pyalex
-    try:
-        filtro = Works().search(query_limpa).filter(publication_year=f">{year - 1}")
-        if oa_only:
-            filtro = filtro.filter(is_oa=True)
-        if issns_tuple:
-            filtro = filtro.filter(**{"primary_location.source.issn": "|".join(issns_tuple)})
+    ordem_tentativas = []
+    if fonte_preferida == "Automática (OpenAlex -> Semantic Scholar -> Crossref)":
+        ordem_tentativas = ["OpenAlex", "Semantic Scholar", "Crossref"]
+    else:
+        ordem_tentativas = [fonte_preferida]
 
-        if campo == "relevance_score":
-            resultados = filtro.get(per_page=limit)
-        else:
-            resultados = filtro.sort(**{campo: direcao}).get(per_page=limit)
+    for base in ordem_tentativas:
+        try:
+            if base == "OpenAlex":
+                df = _consultar_openalex(query_limpa, year, sort_by, oa_only, limit, issns_tuple)
+            elif base == "Semantic Scholar":
+                df = _consultar_semantic_scholar(query_limpa, year, sort_by, oa_only, limit, nomes_revistas_tuple)
+            else:
+                df = _consultar_crossref(query_limpa, year, sort_by, limit, issns_tuple)
 
-        return _montar_dataframe_openalex(resultados)
+            if not df.empty:
+                return df, base, erros
+        except Exception as e:
+            erros.append(f"{base}: {type(e).__name__}")
 
-    except Exception:
-        pass
-
-    # 2. Fallback direto via REST API do OpenAlex
-    try:
-        filtros = [f"publication_year:>{year - 1}"]
-        if oa_only:
-            filtros.append("is_oa:true")
-        if issns_tuple:
-            filtros.append("primary_location.source.issn:" + "|".join(issns_tuple))
-
-        params = {
-            "search": query_limpa,
-            "filter": ",".join(filtros),
-            "per-page": min(int(limit), 100),
-            "mailto": "lucas.missau@ufsm.br",
-        }
-        if campo != "relevance_score":
-            params["sort"] = f"{campo}:{direcao}"
-
-        resp = requests.get(
-            "https://api.openalex.org/works",
-            params=params,
-            headers=HEADERS_API,
-            timeout=12,
-        )
-        resp.raise_for_status()
-        dados = resp.json().get("results", [])
-        return _montar_dataframe_openalex(dados)
-
-    except Exception as e:
-        st.error(
-            "O OpenAlex bloqueou ou recusou temporariamente a conexão a partir do servidor do app "
-            f"(detalhe: {type(e).__name__}). Tente novamente em alguns minutos ou reduza os filtros."
-        )
-        return pd.DataFrame()
+    return pd.DataFrame(), "Nenhuma", erros
 
 
 # --- BARRA LATERAL (FILTROS) ---
@@ -176,15 +284,25 @@ with st.sidebar:
     st.header("Parâmetros de Busca")
     termo = st.text_input(
         "Termos de busca",
-        value='"political polarization" OR "polarización política" OR "polarização política"',
+        value="political polarization social media",
     )
     ano_inicio = st.slider("Publicados a partir de:", 2015, 2026, 2023)
+
+    fonte_preferida = st.selectbox(
+        "Base de dados:",
+        options=[
+            "Automática (OpenAlex -> Semantic Scholar -> Crossref)",
+            "Semantic Scholar",
+            "Crossref",
+            "OpenAlex",
+        ],
+    )
 
     st.subheader("Filtro de Periódicos")
     escopo_revistas = st.radio(
         "Selecione o recorte:",
         options=[
-            "Base geral (todos os periódicos no OpenAlex)",
+            "Base geral (todos os periódicos)",
             "Comunicação Política & Plataformas (Int.)",
             "Ciência Política & Comparada (Int.)",
             "América Latina (Brasil & Argentina)",
@@ -193,12 +311,16 @@ with st.sidebar:
     )
 
     issns_ativos = []
+    nomes_ativos = []
     if escopo_revistas == "Comunicação Política & Plataformas (Int.)":
         issns_ativos = list(BLOCO_COM_PLATAFORMAS.values())
+        nomes_ativos = list(BLOCO_COM_PLATAFORMAS.keys())
     elif escopo_revistas == "Ciência Política & Comparada (Int.)":
         issns_ativos = list(BLOCO_CIENCIA_POLITICA_INT.values())
+        nomes_ativos = list(BLOCO_CIENCIA_POLITICA_INT.keys())
     elif escopo_revistas == "América Latina (Brasil & Argentina)":
         issns_ativos = list(BLOCO_AMERICA_LATINA.values())
+        nomes_ativos = list(BLOCO_AMERICA_LATINA.keys())
     elif escopo_revistas == "Seleção personalizada":
         revistas_escolhidas = st.multiselect(
             "Escolha os periódicos:",
@@ -212,6 +334,7 @@ with st.sidebar:
             ],
         )
         issns_ativos = [TODOS_PERIODICOS[r] for r in revistas_escolhidas]
+        nomes_ativos = revistas_escolhidas
 
     ordenacao = st.selectbox(
         "Ordenar por:",
@@ -226,10 +349,20 @@ with st.sidebar:
     apenas_oa = st.checkbox("Apenas Acesso Aberto (PDF)", value=False)
     limite = st.number_input("Quantidade de artigos", min_value=10, max_value=100, value=25)
 
-df = buscar_papers(termo, ano_inicio, ordenacao, apenas_oa, limite, tuple(issns_ativos))
+df, base_usada, erros_ocorridos = buscar_papers(
+    termo,
+    ano_inicio,
+    ordenacao,
+    apenas_oa,
+    limite,
+    tuple(issns_ativos),
+    tuple(nomes_ativos),
+    fonte_preferida,
+)
 
 # --- EXIBIÇÃO E EXPORTAÇÃO ---
 if not df.empty:
+    st.caption(f"Resultados obtidos via **{base_usada}**.")
     col1, col2, col3 = st.columns(3)
     col1.metric("Artigos Recuperados", len(df))
     col2.metric("Média de Citações", round(df["Citações"].mean(), 1))
@@ -277,4 +410,7 @@ if not df.empty:
                 mime="text/plain",
             )
 else:
-    st.warning("Nenhum artigo encontrado com esses critérios.")
+    if erros_ocorridos:
+        st.warning(f"Falha de conexão nas bases tentadas ({', '.join(erros_ocorridos)}). Tente trocar a base na barra lateral ou simplificar o termo de busca.")
+    else:
+        st.warning("Nenhum artigo encontrado com esses critérios.")

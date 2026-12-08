@@ -2,72 +2,41 @@ import streamlit as st
 import pandas as pd
 import requests
 
+from periodicos_catalogo import (
+    BLOCO_COM_PLATAFORMAS,
+    BLOCO_CIENCIA_POLITICA_INT,
+    BLOCO_AMERICA_LATINA,
+)
+
 HEADERS_API = {
-    "User-Agent": "RadarPolarizacao/1.2 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "RadarPolarizacao/1.3 (mailto:lucas.missau@ufsm.br)"
 }
 
-# Lê a chave do OpenAlex dos Secrets do Streamlit, se configurada
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
 
 st.set_page_config(page_title="Radar Bibliográfico: Polarização Política", layout="wide")
 st.title("Radar Bibliográfico: Polarização Política")
-st.markdown("Monitoramento bibliográfico multi-base (**OpenAlex**, **Semantic Scholar** e **Crossref**) com filtro de grafia e exportação de referências.")
-
-# --- BLOCOS DE PERIÓDICOS (NOME -> ISSN) ---
-BLOCO_COM_PLATAFORMAS = {
-    "Political Communication": "1058-4609",
-    "Journal of Communication": "0021-9916",
-    "New Media & Society": "1461-4448",
-    "Information, Communication & Society": "1369-118X",
-    "The International Journal of Press/Politics": "1940-1612",
-    "Digital Journalism": "2167-0811",
-    "Journalism Practice": "1751-2786",
-    "Social Media + Society": "2056-3051",
-    "Media, Culture & Society": "0163-4437",
-    "Journal of Information Technology & Politics": "1933-1681",
-}
-
-BLOCO_CIENCIA_POLITICA_INT = {
-    "American Political Science Review": "0003-0554",
-    "American Journal of Political Science": "0092-5853",
-    "The Journal of Politics": "0022-3816",
-    "Comparative Political Studies": "0010-4140",
-    "Electoral Studies": "0261-3794",
-    "Latin American Politics and Society": "1531-426X",
-    "Journal of Latin American Studies": "0022-216X",
-    "Bulletin of Latin American Research": "0261-3050",
-}
-
-BLOCO_AMERICA_LATINA = {
-    "Opinião Pública": "1807-0191",
-    "Revista Brasileira de Ciência Política": "0103-3352",
-    "Dados": "0011-5258",
-    "Revista SAAP": "1853-1970",
-    "Postdata": "1515-209X",
-    "Cuadernos.info": "0719-367X",
-    "Inmediaciones de la Comunicación": "1688-8626",
-    "Eptic": "1518-2487",
-    "Comunicação & Sociedade": "2175-7755",
-}
+st.markdown(
+    "Catálogo curado de **300 periódicos** (100 por bloco, ordenados por impacto) com busca multi-base e exportação de referências."
+)
 
 TODOS_PERIODICOS = {
-    **BLOCO_COM_PLATAFORMAS,
-    **BLOCO_CIENCIA_POLITICA_INT,
-    **BLOCO_AMERICA_LATINA,
+    nome: issn
+    for bloco in (BLOCO_COM_PLATAFORMAS, BLOCO_CIENCIA_POLITICA_INT, BLOCO_AMERICA_LATINA)
+    for nome, issn in bloco
 }
 
-# --- TERMOS DE RELEVÂNCIA (EN-US, EN-GB, ES, PT) E RUÍDO ---
 TERMOS_POLARIZACAO = [
-    r"polariz\w*",              # polarization, polarized, polarización, polarização
-    r"polaris\w*",              # polarisation, polarised, depolarisation
+    r"polariz\w*",
+    r"polaris\w*",
     r"affective\s+polar\w+",
     r"polarizaci\w*\s+afectiv\w+",
     r"polarizaç\w*\s+afetiv\w+",
-    r"partid\w*",               # partisan, partidária, partidario
+    r"partid\w*",
     r"disinformation",
     r"misinformation",
     r"echo\s+chamber",
-    r"ideologic\w*",            # ideological, ideológica, ideológico
+    r"ideologic\w*",
 ]
 
 TERMOS_RUIDO_TECNICO = [
@@ -85,14 +54,12 @@ TERMOS_RUIDO_TECNICO = [
 ]
 
 
-# --- EXPORTAÇÃO VIA CROSSREF ---
 @st.cache_data(ttl=86400)
 def obter_citacao(doi_url, estilo="bibtex"):
     if not doi_url:
         return "DOI indisponível."
     doi_limpo = doi_url.replace("https://doi.org/", "").strip()
     url = f"https://api.crossref.org/works/{doi_limpo}/transform"
-
     headers = {
         "User-Agent": HEADERS_API["User-Agent"],
         "Accept": "application/x-bibtex" if estilo == "bibtex" else "text/x-bibliography; style=apa",
@@ -106,14 +73,15 @@ def obter_citacao(doi_url, estilo="bibtex"):
         return "Erro de conexão com o Crossref."
 
 
-# --- CONECTOR 1: OPENALEX ---
 def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     campo, direcao = sort_by.split(":")
     filtros = [f"publication_year:>{year - 1}"]
     if oa_only:
         filtros.append("is_oa:true")
     if issns_tuple:
-        filtros.append("primary_location.source.issn:" + "|".join(issns_tuple))
+        # Limita a 50 ISSNs por chamada na URL para evitar erro de comprimento de query
+        issns_recorte = list(issns_tuple)[:50]
+        filtros.append("primary_location.source.issn:" + "|".join(issns_recorte))
 
     params = {
         "search": query,
@@ -126,12 +94,7 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     if campo != "relevance_score":
         params["sort"] = f"{campo}:{direcao}"
 
-    resp = requests.get(
-        "https://api.openalex.org/works",
-        params=params,
-        headers=HEADERS_API,
-        timeout=12,
-    )
+    resp = requests.get("https://api.openalex.org/works", params=params, headers=HEADERS_API, timeout=12)
     resp.raise_for_status()
     resultados = resp.json().get("results", [])
 
@@ -139,7 +102,6 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     for w in resultados:
         autores = [a["author"]["display_name"] for a in w.get("authorships", [])[:4]]
         autores_str = ", ".join(autores) + (" et al." if len(w.get("authorships", [])) > 4 else "")
-
         revista = w.get("primary_location", {}) or {}
         source = revista.get("source", {}) or {}
         nome_revista = source.get("display_name", "Preprint / Repositório")
@@ -168,7 +130,6 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     return pd.DataFrame(lista_papers)
 
 
-# --- CONECTOR 2: SEMANTIC SCHOLAR ---
 def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revistas):
     url = "https://api.semanticscholar.org/graph/v1/paper/search"
     params = {
@@ -180,7 +141,7 @@ def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revi
     if oa_only:
         params["openAccessPdf"] = ""
     if nomes_revistas:
-        params["venue"] = ",".join(nomes_revistas)
+        params["venue"] = ",".join(list(nomes_revistas)[:25])
 
     resp = requests.get(url, params=params, headers=HEADERS_API, timeout=15)
     resp.raise_for_status()
@@ -191,7 +152,6 @@ def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revi
         autores_raw = p.get("authors") or []
         autores = [a.get("name", "") for a in autores_raw[:4]]
         autores_str = ", ".join(autores) + (" et al." if len(autores_raw) > 4 else "")
-
         doi_raw = (p.get("externalIds") or {}).get("DOI", "")
         doi_url = f"https://doi.org/{doi_raw}" if doi_raw else ""
         pdf_info = p.get("openAccessPdf") or {}
@@ -218,11 +178,10 @@ def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revi
     return df
 
 
-# --- CONECTOR 3: CROSSREF ---
 def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
     url = "https://api.crossref.org/works"
     filtros = [f"from-pub-date:{year}-01-01", "type:journal-article"]
-    for issn in issns_tuple:
+    for issn in list(issns_tuple)[:30]:
         filtros.append(f"issn:{issn}")
 
     sort_map = {
@@ -230,7 +189,6 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
         "publication_date:desc": "published",
         "relevance_score:desc": "relevance",
     }
-
     params = {
         "query": query,
         "filter": ",".join(filtros),
@@ -248,13 +206,11 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
         autores_raw = item.get("author") or []
         autores = [f"{a.get('given', '')} {a.get('family', '')}".strip() for a in autores_raw[:4]]
         autores_str = ", ".join(autores) + (" et al." if len(autores_raw) > 4 else "")
-
         titulo_list = item.get("title") or ["Sem título"]
         revista_list = item.get("container-title") or ["Periódico"]
         issued = (item.get("issued") or {}).get("date-parts", [[year]])
         ano_pub = issued[0][0] if issued and issued[0] else year
         doi_raw = item.get("DOI", "")
-
         abstract_raw = item.get("abstract", "")
         abstract_limpo = (
             abstract_raw.replace("<jats:p>", "")
@@ -284,10 +240,11 @@ def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revis
     query_limpa = query.replace('"', "").strip()
     erros = []
 
-    if fonte_preferida == "Automática (OpenAlex -> Semantic Scholar -> Crossref)":
-        ordem_tentativas = ["OpenAlex", "Semantic Scholar", "Crossref"]
-    else:
-        ordem_tentativas = [fonte_preferida]
+    ordem_tentativas = (
+        ["OpenAlex", "Semantic Scholar", "Crossref"]
+        if fonte_preferida == "Automática (OpenAlex -> Semantic Scholar -> Crossref)"
+        else [fonte_preferida]
+    )
 
     for base in ordem_tentativas:
         try:
@@ -324,14 +281,13 @@ def filtrar_relevancia_tematica(df, filtrar_foco=True, excluir_ruido_tecnico=Tru
     return df[mask].reset_index(drop=True)
 
 
-# --- BARRA LATERAL (FILTROS) ---
 with st.sidebar:
     st.header("Parâmetros de Busca")
     termo = st.text_input(
         "Termos de busca",
         value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política")',
     )
-    ano_inicio = st.slider("Publicados a partir de:", 2015, 2027, 2023)
+    ano_inicio = st.slider("Publicados a partir de:", 2015, 2026, 2023)
 
     fonte_preferida = st.selectbox(
         "Base de dados:",
@@ -343,32 +299,41 @@ with st.sidebar:
         ],
     )
 
-    st.subheader("Filtro de Periódicos")
+    st.subheader("Filtro de Periódicos (100 por bloco)")
     escopo_revistas = st.radio(
         "Selecione o recorte:",
         options=[
             "Base geral (todos os periódicos)",
-            "Comunicação Política & Plataformas (Int.)",
-            "Ciência Política & Comparada (Int.)",
-            "América Latina (Brasil & Argentina)",
+            "Comunicação Política & Plataformas (100)",
+            "Ciência Política & Comparada (100)",
+            "América Latina — Brasil & Argentina (100)",
             "Seleção personalizada",
         ],
     )
 
+    top_n_bloco = st.select_slider(
+        "Faixa de impacto no bloco escolhido:",
+        options=[15, 30, 50, 100],
+        value=50,
+    )
+
     issns_ativos = []
     nomes_ativos = []
-    if escopo_revistas == "Comunicação Política & Plataformas (Int.)":
-        issns_ativos = list(BLOCO_COM_PLATAFORMAS.values())
-        nomes_ativos = list(BLOCO_COM_PLATAFORMAS.keys())
-    elif escopo_revistas == "Ciência Política & Comparada (Int.)":
-        issns_ativos = list(BLOCO_CIENCIA_POLITICA_INT.values())
-        nomes_ativos = list(BLOCO_CIENCIA_POLITICA_INT.keys())
-    elif escopo_revistas == "América Latina (Brasil & Argentina)":
-        issns_ativos = list(BLOCO_AMERICA_LATINA.values())
-        nomes_ativos = list(BLOCO_AMERICA_LATINA.keys())
+    if escopo_revistas == "Comunicação Política & Plataformas (100)":
+        recorte = BLOCO_COM_PLATAFORMAS[:top_n_bloco]
+        nomes_ativos = [n for n, _ in recorte]
+        issns_ativos = [i for _, i in recorte]
+    elif escopo_revistas == "Ciência Política & Comparada (100)":
+        recorte = BLOCO_CIENCIA_POLITICA_INT[:top_n_bloco]
+        nomes_ativos = [n for n, _ in recorte]
+        issns_ativos = [i for _, i in recorte]
+    elif escopo_revistas == "América Latina — Brasil & Argentina (100)":
+        recorte = BLOCO_AMERICA_LATINA[:top_n_bloco]
+        nomes_ativos = [n for n, _ in recorte]
+        issns_ativos = [i for _, i in recorte]
     elif escopo_revistas == "Seleção personalizada":
         revistas_escolhidas = st.multiselect(
-            "Escolha os periódicos:",
+            "Escolha entre os 300 periódicos:",
             options=list(TODOS_PERIODICOS.keys()),
             default=[
                 "Political Communication",
@@ -378,8 +343,8 @@ with st.sidebar:
                 "Opinião Pública",
             ],
         )
-        issns_ativos = [TODOS_PERIODICOS[r] for r in revistas_escolhidas]
         nomes_ativos = revistas_escolhidas
+        issns_ativos = [TODOS_PERIODICOS[r] for r in revistas_escolhidas]
 
     ordenacao = st.selectbox(
         "Ordenar por:",
@@ -392,15 +357,8 @@ with st.sidebar:
     )
 
     st.subheader("Refinamento Temático")
-    exigir_foco_polarizacao = st.checkbox(
-        "Exigir termo de polarização / política (z e s)",
-        value=True,
-    )
-    bloquear_ruido_tecnico = st.checkbox(
-        "Excluir termos de física / engenharia",
-        value=True,
-    )
-
+    exigir_foco_polarizacao = st.checkbox("Exigir termo de polarização / política (z e s)", value=True)
+    bloquear_ruido_tecnico = st.checkbox("Excluir termos de física / engenharia", value=True)
     apenas_oa = st.checkbox("Apenas Acesso Aberto (PDF)", value=False)
     limite = st.number_input("Quantidade de artigos", min_value=10, max_value=100, value=25)
 
@@ -421,11 +379,10 @@ df = filtrar_relevancia_tematica(
     excluir_ruido_tecnico=bloquear_ruido_tecnico,
 )
 
-# --- EXIBIÇÃO E EXPORTAÇÃO ---
 if not df.empty:
     st.caption(
-        f"Resultados obtidos via **{base_usada}** — "
-        f"Exibindo **{len(df)}** de **{len(df_bruto)}** artigos após filtro temático."
+        f"Base: **{base_usada}** | Periódicos ativos no filtro: **{len(nomes_ativos) if nomes_ativos else 'Todos'}** | "
+        f"Exibindo **{len(df)}** de **{len(df_bruto)}** artigos."
     )
     col1, col2, col3 = st.columns(3)
     col1.metric("Artigos Filtrados", len(df))

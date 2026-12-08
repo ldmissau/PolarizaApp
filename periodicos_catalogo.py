@@ -203,6 +203,7 @@ BLOCO_CIENCIA_POLITICA_INT = [
     ("Journal of Urban Affairs", "0735-2166"),
     ("Regional Studies", "0034-3404"),
     ("Territory, Politics, Governance", "2162-2671"),
+    ("International Political Science Review", "0192-5121"),
 ]
 
 BLOCO_AMERICA_LATINA = [

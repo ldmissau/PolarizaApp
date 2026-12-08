@@ -3,7 +3,7 @@ import pandas as pd
 import requests
 
 HEADERS_API = {
-    "User-Agent": "RadarPolarizacao/1.1 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "RadarPolarizacao/1.2 (mailto:lucas.missau@ufsm.br)"
 }
 
 # Lê a chave do OpenAlex dos Secrets do Streamlit, se configurada
@@ -11,7 +11,7 @@ OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secret
 
 st.set_page_config(page_title="Radar Bibliográfico: Polarização Política", layout="wide")
 st.title("Radar Bibliográfico: Polarização Política")
-st.markdown("Monitoramento bibliográfico multi-base (**OpenAlex**, **Semantic Scholar** e **Crossref**).")
+st.markdown("Monitoramento bibliográfico multi-base (**OpenAlex**, **Semantic Scholar** e **Crossref**) com filtro de grafia e exportação de referências.")
 
 # --- BLOCOS DE PERIÓDICOS (NOME -> ISSN) ---
 BLOCO_COM_PLATAFORMAS = {
@@ -55,6 +55,34 @@ TODOS_PERIODICOS = {
     **BLOCO_CIENCIA_POLITICA_INT,
     **BLOCO_AMERICA_LATINA,
 }
+
+# --- TERMOS DE RELEVÂNCIA (EN-US, EN-GB, ES, PT) E RUÍDO ---
+TERMOS_POLARIZACAO = [
+    r"polariz\w*",              # polarization, polarized, polarización, polarização
+    r"polaris\w*",              # polarisation, polarised, depolarisation
+    r"affective\s+polar\w+",
+    r"polarizaci\w*\s+afectiv\w+",
+    r"polarizaç\w*\s+afetiv\w+",
+    r"partid\w*",               # partisan, partidária, partidario
+    r"disinformation",
+    r"misinformation",
+    r"echo\s+chamber",
+    r"ideologic\w*",            # ideological, ideológica, ideológico
+]
+
+TERMOS_RUIDO_TECNICO = [
+    "dielectric",
+    "electrode",
+    "ferroelectric",
+    "spin polarization",
+    "spin polarisation",
+    "optical",
+    "photon",
+    "quantum",
+    "magnet",
+    "wavelength",
+    "plasma",
+]
 
 
 # --- EXPORTAÇÃO VIA CROSSREF ---
@@ -190,7 +218,7 @@ def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revi
     return df
 
 
-# --- CONECTOR 3: CROSSREF (BACKUP FINAL) ---
+# --- CONECTOR 3: CROSSREF ---
 def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
     url = "https://api.crossref.org/works"
     filtros = [f"from-pub-date:{year}-01-01", "type:journal-article"]
@@ -256,7 +284,6 @@ def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revis
     query_limpa = query.replace('"', "").strip()
     erros = []
 
-    ordem_tentativas = []
     if fonte_preferida == "Automática (OpenAlex -> Semantic Scholar -> Crossref)":
         ordem_tentativas = ["OpenAlex", "Semantic Scholar", "Crossref"]
     else:
@@ -279,12 +306,30 @@ def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revis
     return pd.DataFrame(), "Nenhuma", erros
 
 
+def filtrar_relevancia_tematica(df, filtrar_foco=True, excluir_ruido_tecnico=True):
+    if df.empty:
+        return df
+
+    texto_base = (df["Título"].fillna("") + " " + df["Abstract"].fillna("")).str.lower()
+    mask = pd.Series(True, index=df.index)
+
+    if filtrar_foco:
+        padrao_foco = "|".join(TERMOS_POLARIZACAO)
+        mask = mask & texto_base.str.contains(padrao_foco, regex=True, na=False)
+
+    if excluir_ruido_tecnico:
+        padrao_ruido = "|".join(TERMOS_RUIDO_TECNICO)
+        mask = mask & (~texto_base.str.contains(padrao_ruido, regex=False, na=False))
+
+    return df[mask].reset_index(drop=True)
+
+
 # --- BARRA LATERAL (FILTROS) ---
 with st.sidebar:
     st.header("Parâmetros de Busca")
     termo = st.text_input(
         "Termos de busca",
-        value="political polarization social media",
+        value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política")',
     )
     ano_inicio = st.slider("Publicados a partir de:", 2015, 2026, 2023)
 
@@ -346,10 +391,20 @@ with st.sidebar:
         }[x],
     )
 
+    st.subheader("Refinamento Temático")
+    exigir_foco_polarizacao = st.checkbox(
+        "Exigir termo de polarização / política (z e s)",
+        value=True,
+    )
+    bloquear_ruido_tecnico = st.checkbox(
+        "Excluir termos de física / engenharia",
+        value=True,
+    )
+
     apenas_oa = st.checkbox("Apenas Acesso Aberto (PDF)", value=False)
     limite = st.number_input("Quantidade de artigos", min_value=10, max_value=100, value=25)
 
-df, base_usada, erros_ocorridos = buscar_papers(
+df_bruto, base_usada, erros_ocorridos = buscar_papers(
     termo,
     ano_inicio,
     ordenacao,
@@ -360,11 +415,20 @@ df, base_usada, erros_ocorridos = buscar_papers(
     fonte_preferida,
 )
 
+df = filtrar_relevancia_tematica(
+    df_bruto,
+    filtrar_foco=exigir_foco_polarizacao,
+    excluir_ruido_tecnico=bloquear_ruido_tecnico,
+)
+
 # --- EXIBIÇÃO E EXPORTAÇÃO ---
 if not df.empty:
-    st.caption(f"Resultados obtidos via **{base_usada}**.")
+    st.caption(
+        f"Resultados obtidos via **{base_usada}** — "
+        f"Exibindo **{len(df)}** de **{len(df_bruto)}** artigos após filtro temático."
+    )
     col1, col2, col3 = st.columns(3)
-    col1.metric("Artigos Recuperados", len(df))
+    col1.metric("Artigos Filtrados", len(df))
     col2.metric("Média de Citações", round(df["Citações"].mean(), 1))
     col3.metric("Com PDF Aberto", len(df[df["Acesso Aberto"] == "Sim"]))
 
@@ -411,6 +475,9 @@ if not df.empty:
             )
 else:
     if erros_ocorridos:
-        st.warning(f"Falha de conexão nas bases tentadas ({', '.join(erros_ocorridos)}). Tente trocar a base na barra lateral ou simplificar o termo de busca.")
+        st.warning(
+            f"Falha de conexão nas bases tentadas ({', '.join(erros_ocorridos)}). "
+            "Tente trocar a base na barra lateral ou simplificar o termo de busca."
+        )
     else:
         st.warning("Nenhum artigo encontrado com esses critérios.")

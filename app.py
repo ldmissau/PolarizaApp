@@ -329,9 +329,9 @@ with st.sidebar:
     st.header("Parâmetros de Busca")
     termo = st.text_input(
         "Termos de busca",
-        value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política")',
+        value='("polarization" OR "polarisation" OR "polarización" OR "polarização")',
     )
-    ano_inicio = st.slider("Publicados a partir de:", 2015, 2026, 2023)
+    ano_inicio = st.slider("Publicados a partir de:", 2015, 2027, 2023)
 
     fonte_preferida = st.selectbox(
         "Base de dados:",

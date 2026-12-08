@@ -9,7 +9,7 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "MonitorPolarizacaoDesinformacao/2.1 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "MonitorPolarizacaoDesinformacao/2.2 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -240,26 +240,6 @@ TERMOS_RUIDO_TECNICO = [
     "wavelength",
     "plasma",
 ]
-
-if "sobrenomes_conhecidos" not in st.session_state:
-    st.session_state.sobrenomes_conhecidos = set()
-
-
-def _extrair_sobrenomes(nomes_lista):
-    sobrenomes = set()
-    particulas = {"da", "de", "do", "das", "dos", "del", "la", "las", "los", "van", "von", "y", "e"}
-    for nome_completo in nomes_lista:
-        for parte in str(nome_completo).split(","):
-            tokens = [t.strip(".,()[]\"'") for t in parte.strip().split() if t.strip()]
-            if not tokens:
-                continue
-            ultimo = tokens[-1]
-            if len(ultimo) > 2 and ultimo.lower() not in particulas:
-                sobrenomes.add(ultimo)
-            # Se houver hífen ou sobrenome composto no final
-            if len(tokens) >= 2 and tokens[-2].lower() not in particulas and len(tokens[-2]) > 2:
-                sobrenomes.add(f"{tokens[-2]} {ultimo}")
-    return sobrenomes
 
 
 @st.cache_data(ttl=86400)
@@ -568,25 +548,10 @@ with st.sidebar:
         value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política" OR disinformation)',
     )
 
-    autor_digitado = st.text_input(
+    autor_ativo = st.text_input(
         "Autor ou sobrenome",
         placeholder="Ex.: Schuliaquer, Bennett, Iyengar...",
     )
-
-    sugestoes_ordenadas = sorted(st.session_state.sobrenomes_conhecidos)
-    if autor_digitado.strip():
-        prefixo = autor_digitado.strip().lower()
-        sugestoes_filtradas = [s for s in sugestoes_ordenadas if s.lower().startswith(prefixo) or prefixo in s.lower()]
-    else:
-        sugestoes_filtradas = sugestoes_ordenadas[:40]
-
-    sobrenome_sugerido = st.selectbox(
-        "Autocompletar sobrenome (dos resultados carregados)",
-        options=[""] + sugestoes_filtradas,
-        index=0,
-        help="Selecione um sobrenome sugerido para preencher o filtro de autor.",
-    )
-    autor_ativo = sobrenome_sugerido if sobrenome_sugerido else autor_digitado
 
     universidade_filtro = st.text_input(
         "Universidade / Instituição",
@@ -683,10 +648,6 @@ df_bruto, base_usada, erros_ocorridos = buscar_papers(
     autor_ativo,
     universidade_filtro,
 )
-
-if not df_bruto.empty and "Autores_Completos" in df_bruto.columns:
-    novos_sobrenomes = _extrair_sobrenomes(df_bruto["Autores_Completos"].tolist())
-    st.session_state.sobrenomes_conhecidos.update(novos_sobrenomes)
 
 df = aplicar_filtros_locais(
     df_bruto,

@@ -100,6 +100,7 @@ BLOCO_COM_PLATAFORMAS = [
     ("Communication, Culture and Critique", "1753-9129"),
     ("Rhetoric & Public Affairs", "1094-8392"),
     ("Political Communication & Persuasion", "0195-7473"),
+    ("European Journal of Political Communication", "2754-9119"),
 ]
 
 BLOCO_CIENCIA_POLITICA_INT = [

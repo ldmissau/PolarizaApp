@@ -1,3 +1,4 @@
+import unicodedata
 import streamlit as st
 import pandas as pd
 import requests
@@ -9,7 +10,7 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "MonitorPolarizacaoDesinformacao/2.7 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "MonitorPolarizacaoDesinformacao/2.8 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -186,6 +187,13 @@ st.markdown(
         font-size: 0.78rem;
         margin-bottom: 1rem;
     }
+    .bh-pos-filter {
+        background: var(--bg-card);
+        border: 2px solid var(--ink);
+        padding: 0.85rem 1rem;
+        margin-bottom: 1rem;
+        box-shadow: 3px 3px 0px var(--ink);
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -201,7 +209,7 @@ st.markdown(
         <div class="bh-title-box">
             <div class="bh-kicker">COMUNICAÇÃO POLÍTICA // CIÊNCIA POLÍTICA // ESTUDOS DIGITAIS</div>
             <h1 class="bh-title">Monitor Bibliográfico sobre Polarização e Desinformação</h1>
-            <div class="bh-sub">Consulta multi-base (OpenAlex e Crossref), recorte de 300 periódicos e exportação APA 7 / BibTeX.</div>
+            <div class="bh-sub">Consulta multi-base (OpenAlex e Crossref), recorte de 300 periódicos, refino pós-busca e exportação APA 7 / BibTeX.</div>
         </div>
     </div>
     """,
@@ -240,6 +248,13 @@ TERMOS_RUIDO_TECNICO = [
     "wavelength",
     "plasma",
 ]
+
+
+def _normalizar(texto):
+    if not texto:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", str(texto))
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
 
 
 @st.cache_data(ttl=86400)
@@ -440,7 +455,30 @@ def filtrar_relevancia_tematica(df, filtrar_foco=True, excluir_ruido_tecnico=Tru
     return df[mask].reset_index(drop=True)
 
 
-# --- BARRA LATERAL ---
+def filtrar_nos_resultados(df, filtro_autor="", filtro_instituicao=""):
+    if df.empty:
+        return df
+
+    mask = pd.Series(True, index=df.index)
+
+    if filtro_autor.strip():
+        alvo_autor = _normalizar(filtro_autor.strip())
+        col_autor = (
+            df["Autores_Completos"].fillna("") + " " + df["Autores"].fillna("")
+        ).apply(_normalizar)
+        mask = mask & col_autor.str.contains(alvo_autor, regex=False, na=False)
+
+    if filtro_instituicao.strip():
+        alvo_inst = _normalizar(filtro_instituicao.strip())
+        col_inst = (
+            df["Instituições"].fillna("") + " " + df["Abstract"].fillna("")
+        ).apply(_normalizar)
+        mask = mask & col_inst.str.contains(alvo_inst, regex=False, na=False)
+
+    return df[mask].reset_index(drop=True)
+
+
+# --- BARRA LATERAL (FOCO NA CONSULTA) ---
 with st.sidebar:
     st.markdown("### 01 // CONSULTA E BASE")
     termo = st.text_input(
@@ -535,14 +573,40 @@ df_bruto, base_usada, erros_ocorridos = buscar_papers(
     fonte_preferida,
 )
 
-df = filtrar_relevancia_tematica(
+df_tematico = filtrar_relevancia_tematica(
     df_bruto,
     filtrar_foco=exigir_foco_polarizacao,
     excluir_ruido_tecnico=bloquear_ruido_tecnico,
 )
 
 # --- PAINEL PRINCIPAL ---
-if not df.empty:
+if not df_tematico.empty:
+    # Refino pós-busca sobre os resultados já retornados
+    with st.expander("REFINAR RESULTADOS POR AUTOR OU INSTITUIÇÃO (SOBRE A BUSCA ATUAL)", expanded=False):
+        f_col1, f_col2 = st.columns(2)
+        with f_col1:
+            filtro_autor_pos = st.text_input(
+                "Filtrar por autor ou sobrenome nos resultados:",
+                placeholder="Ex.: Schuliaquer, Bennett, Iyengar...",
+                key="filtro_autor_pos",
+            )
+        with f_col2:
+            filtro_inst_pos = st.text_input(
+                "Filtrar por universidade / instituição nos resultados:",
+                placeholder="Ex.: University of Buenos Aires, UNSAM, UFSM...",
+                key="filtro_inst_pos",
+            )
+    if "filtro_autor_pos" not in st.session_state:
+        filtro_autor_pos = ""
+    if "filtro_inst_pos" not in st.session_state:
+        filtro_inst_pos = ""
+
+    df = filtrar_nos_resultados(
+        df_tematico,
+        filtro_autor=filtro_autor_pos,
+        filtro_instituicao=filtro_inst_pos,
+    )
+
     escopo_txt = f"{len(nomes_ativos)} periódicos" if nomes_ativos else "Base aberta"
     ordem_txt = {
         "relevance_score:desc": "Relevância",
@@ -550,80 +614,93 @@ if not df.empty:
         "publication_date:desc": "Mais recentes",
     }[ordenacao]
 
+    refino_partes = []
+    if filtro_autor_pos.strip():
+        refino_partes.append(f"Autor: {filtro_autor_pos.strip()}")
+    if filtro_inst_pos.strip():
+        refino_partes.append(f"Instituição: {filtro_inst_pos.strip()}")
+    refino_str = (" | " + " | ".join(refino_partes)) if refino_partes else ""
+
     st.markdown(
         f'<div class="bh-status-strip">FONTE: <strong>{base_usada.upper()}</strong> &nbsp;|&nbsp; '
         f'ORDEM: <strong>{ordem_txt.upper()}</strong> &nbsp;|&nbsp; '
-        f'ESCOPO: <strong>{escopo_txt.upper()}</strong> &nbsp;|&nbsp; '
+        f'ESCOPO: <strong>{escopo_txt.upper()}</strong>{refino_str.upper()} &nbsp;|&nbsp; '
         f'EXIBIDOS: <strong>{len(df)} DE {len(df_bruto)}</strong></div>',
         unsafe_allow_html=True,
     )
 
     col1, col2, col3 = st.columns(3)
-    col1.metric("Artigos Filtrados", len(df))
-    col2.metric("Média de Citações", round(df["Citações"].mean(), 1))
-    col3.metric("Com PDF Aberto", len(df[df["Acesso Aberto"] == "Sim"]))
+    col1.metric("Artigos Exibidos", len(df))
+    col2.metric("Média de Citações", round(df["Citações"].mean(), 1) if not df.empty else 0.0)
+    col3.metric("Com PDF Aberto", len(df[df["Acesso Aberto"] == "Sim"]) if not df.empty else 0)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    for idx, row in df.iterrows():
-        with st.expander(f"[{row['Ano']}] {row['Título']}  —  {row['Citações']} citações"):
-            oa_badge = (
-                '<span class="bh-tag-oa">PDF ABERTO</span>'
-                if row["Acesso Aberto"] == "Sim"
-                else '<span class="bh-tag">ACESSO RESTRITO</span>'
-            )
-            st.markdown(
-                f"""
-                <div class="bh-meta-bar">
-                    <span class="bh-tag">ANO: {row['Ano']}</span>
-                    <span class="bh-tag">CITAÇÕES: {row['Citações']}</span>
-                    <span class="bh-tag">{row['Periódico']}</span>
-                    {oa_badge}
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            st.markdown(f"**Autores:** {row.get('Autores_Completos') or row['Autores']}")
-            if row.get("Instituições"):
-                st.markdown(f"**Instituições:** {row['Instituições']}")
-            if row["DOI"]:
-                st.markdown(f"**DOI:** [{row['DOI']}]({row['DOI']})")
-            if row["Link PDF"]:
-                st.markdown(f"**Texto Completo:** [Abrir PDF]({row['Link PDF']})")
-            st.write("**Resumo:**", row["Abstract"])
+    if not df.empty:
+        for idx, row in df.iterrows():
+            with st.expander(f"[{row['Ano']}] {row['Título']}  —  {row['Citações']} citações"):
+                oa_badge = (
+                    '<span class="bh-tag-oa">PDF ABERTO</span>'
+                    if row["Acesso Aberto"] == "Sim"
+                    else '<span class="bh-tag">ACESSO RESTRITO</span>'
+                )
+                st.markdown(
+                    f"""
+                    <div class="bh-meta-bar">
+                        <span class="bh-tag">ANO: {row['Ano']}</span>
+                        <span class="bh-tag">CITAÇÕES: {row['Citações']}</span>
+                        <span class="bh-tag">{row['Periódico']}</span>
+                        {oa_badge}
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                st.markdown(f"**Autores:** {row.get('Autores_Completos') or row['Autores']}")
+                if row.get("Instituições"):
+                    st.markdown(f"**Instituições:** {row['Instituições']}")
+                if row["DOI"]:
+                    st.markdown(f"**DOI:** [{row['DOI']}]({row['DOI']})")
+                if row["Link PDF"]:
+                    st.markdown(f"**Texto Completo:** [Abrir PDF]({row['Link PDF']})")
+                st.write("**Resumo:**", row["Abstract"])
 
-            if row["DOI"]:
-                c1, c2 = st.columns(2)
-                with c1:
-                    if st.button("Gerar APA 7", key=f"apa_{idx}"):
-                        st.code(obter_citacao(row["DOI"], "apa"), language="text")
-                with c2:
-                    if st.button("Gerar BibTeX", key=f"bib_{idx}"):
-                        st.code(obter_citacao(row["DOI"], "bibtex"), language="bibtex")
+                if row["DOI"]:
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        if st.button("Gerar APA 7", key=f"apa_{idx}"):
+                            st.code(obter_citacao(row["DOI"], "apa"), language="text")
+                    with c2:
+                        if st.button("Gerar BibTeX", key=f"bib_{idx}"):
+                            st.code(obter_citacao(row["DOI"], "bibtex"), language="bibtex")
 
-    st.markdown("---")
-    st.markdown("### EXPORTAÇÃO EM LOTE")
+        st.markdown("---")
+        st.markdown("### EXPORTAÇÃO EM LOTE")
 
-    col_exp1, col_exp2 = st.columns(2)
-    with col_exp1:
-        colunas_export = [c for c in df.columns if c != "Autores_Completos"]
-        csv = df[colunas_export].to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="Baixar Tabela (CSV)",
-            data=csv,
-            file_name="monitor_polarizacao_desinformacao.csv",
-            mime="text/csv",
-        )
-    with col_exp2:
-        if st.button("Compilar .bib (Top 10 com DOI)"):
-            dois_validos = [d for d in df["DOI"].tolist() if d][:10]
-            bib_completo = "\n\n".join(obter_citacao(d, "bibtex") for d in dois_validos)
+        col_exp1, col_exp2 = st.columns(2)
+        with col_exp1:
+            colunas_export = [c for c in df.columns if c != "Autores_Completos"]
+            csv = df[colunas_export].to_csv(index=False).encode("utf-8")
             st.download_button(
-                label="Confirmar Download (.bib)",
-                data=bib_completo.encode("utf-8"),
-                file_name="referencias_polarizacao_desinformacao.bib",
-                mime="text/plain",
+                label="Baixar Tabela (CSV)",
+                data=csv,
+                file_name="monitor_polarizacao_desinformacao.csv",
+                mime="text/csv",
             )
+        with col_exp2:
+            if st.button("Compilar .bib (Top 10 com DOI)"):
+                dois_validos = [d for d in df["DOI"].tolist() if d][:10]
+                bib_completo = "\n\n".join(obter_citacao(d, "bibtex") for d in dois_validos)
+                st.download_button(
+                    label="Confirmar Download (.bib)",
+                    data=bib_completo.encode("utf-8"),
+                    file_name="referencias_polarizacao_desinformacao.bib",
+                    mime="text/plain",
+                )
+    else:
+        st.info(
+            "Nenhum artigo da busca atual corresponde ao filtro de autor ou instituição digitado. "
+            "Limpe o campo ou aumente a quantidade de papers na barra lateral."
+        )
 else:
     if erros_ocorridos:
         st.warning(

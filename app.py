@@ -71,34 +71,65 @@ st.markdown(
         border: 3px solid var(--ink);
         background: var(--bg-card);
         margin-bottom: 1.5rem;
+        overflow-wrap: normal;
+        word-break: normal;
+        hyphens: none;
+        -webkit-hyphens: none;
     }
     .bh-red { background: var(--bauhaus-red); border-right: 2px solid var(--ink); }
     .bh-blue { background: var(--bauhaus-blue); border-right: 2px solid var(--ink); }
     .bh-yellow { background: var(--bauhaus-yellow); border-right: 3px solid var(--ink); }
     .bh-title-box {
         padding: 1.25rem 1.5rem;
+        min-width: 0;
     }
     .bh-kicker {
         font-family: 'IBM Plex Mono', monospace;
-        font-size: 0.75rem;
-        letter-spacing: 0.14em;
+        font-size: clamp(0.62rem, 2.2vw, 0.75rem);
+        letter-spacing: 0.1em;
         text-transform: uppercase;
         color: var(--muted);
         margin-bottom: 0.25rem;
+        hyphens: none;
+        -webkit-hyphens: none;
     }
     .bh-title {
-        font-size: 1.95rem;
+        font-size: clamp(1.15rem, 4.4vw, 1.95rem);
         font-weight: 700;
-        line-height: 1.08;
-        letter-spacing: -0.02em;
+        line-height: 1.14;
+        letter-spacing: -0.015em;
         text-transform: uppercase;
         margin: 0;
         color: var(--ink);
+        overflow-wrap: normal;
+        word-break: normal;
+        hyphens: none;
+        -webkit-hyphens: none;
     }
     .bh-sub {
-        font-size: 0.92rem;
+        font-size: clamp(0.82rem, 3vw, 0.92rem);
         color: var(--muted);
         margin-top: 0.45rem;
+        line-height: 1.35;
+        hyphens: none;
+        -webkit-hyphens: none;
+    }
+
+    @media (max-width: 640px) {
+        .bauhaus-header {
+            grid-template-columns: 10px 10px 10px 1fr;
+            border-width: 2px;
+            margin-bottom: 1rem;
+        }
+        .bh-yellow {
+            border-right-width: 2px;
+        }
+        .bh-title-box {
+            padding: 0.85rem 0.95rem;
+        }
+        .bh-kicker {
+            letter-spacing: 0.05em;
+        }
     }
 
     div[data-testid="stMetric"] {

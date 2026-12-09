@@ -9,7 +9,7 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "MonitorPolarizacaoDesinformacao/2.5 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "MonitorPolarizacaoDesinformacao/2.6 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -495,7 +495,7 @@ def filtrar_relevancia_tematica(df, filtrar_foco=True, excluir_ruido_tecnico=Tru
 
 # --- BARRA LATERAL ---
 with st.sidebar:
-    st.markdown("### 01 // CONSULTA")
+    st.markdown("### 01 // CONSULTA E BASE")
     termo = st.text_input(
         "Palavras-chave (polarização / desinformação)",
         value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política" OR disinformation)',
@@ -511,6 +511,18 @@ with st.sidebar:
             "Crossref",
         ],
     )
+
+    ordenacao = st.selectbox(
+        "Ordenação dos resultados:",
+        options=["relevance_score:desc", "cited_by_count:desc", "publication_date:desc"],
+        format_func=lambda x: {
+            "relevance_score:desc": "Relevância do Termo",
+            "cited_by_count:desc": "Mais Citados (Impacto)",
+            "publication_date:desc": "Mais Recentes (Lançamentos)",
+        }[x],
+    )
+
+    limite = st.number_input("Quantidade de papers:", min_value=10, max_value=100, value=25)
 
     st.markdown("---")
     st.markdown("### 02 // PERIÓDICOS")
@@ -562,21 +574,10 @@ with st.sidebar:
         issns_ativos = [TODOS_PERIODICOS[r] for r in revistas_escolhidas]
 
     st.markdown("---")
-    st.markdown("### 03 // CONTROLE")
-    ordenacao = st.selectbox(
-        "Ordenar por:",
-        options=["cited_by_count:desc", "publication_date:desc", "relevance_score:desc"],
-        format_func=lambda x: {
-            "cited_by_count:desc": "Mais Citados (Impacto)",
-            "publication_date:desc": "Mais Recentes (Lançamentos)",
-            "relevance_score:desc": "Relevância do Termo",
-        }[x],
-    )
-
+    st.markdown("### 03 // FILTROS TEMÁTICOS")
     exigir_foco_polarizacao = st.checkbox("Exigir foco em polarização / desinformação (z/s)", value=True)
     bloquear_ruido_tecnico = st.checkbox("Excluir ruído de física/engenharia", value=True)
     apenas_oa = st.checkbox("Apenas Acesso Aberto (PDF)", value=False)
-    limite = st.number_input("Limite de artigos", min_value=10, max_value=100, value=25)
 
 df_bruto, base_usada, erros_ocorridos = buscar_papers(
     termo,
@@ -598,8 +599,15 @@ df = filtrar_relevancia_tematica(
 # --- PAINEL PRINCIPAL ---
 if not df.empty:
     escopo_txt = f"{len(nomes_ativos)} periódicos" if nomes_ativos else "Base aberta"
+    ordem_txt = {
+        "relevance_score:desc": "Relevância",
+        "cited_by_count:desc": "Mais citados",
+        "publication_date:desc": "Mais recentes",
+    }[ordenacao]
+
     st.markdown(
         f'<div class="bh-status-strip">FONTE: <strong>{base_usada.upper()}</strong> &nbsp;|&nbsp; '
+        f'ORDEM: <strong>{ordem_txt.upper()}</strong> &nbsp;|&nbsp; '
         f'ESCOPO: <strong>{escopo_txt.upper()}</strong> &nbsp;|&nbsp; '
         f'EXIBIDOS: <strong>{len(df)} DE {len(df_bruto)}</strong></div>',
         unsafe_allow_html=True,

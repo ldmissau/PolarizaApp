@@ -1,3 +1,4 @@
+import html
 import unicodedata
 import streamlit as st
 import pandas as pd
@@ -10,7 +11,7 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "MonitorPolarizacaoDesinformacao/2.9 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "MonitorPolarizacaoDesinformacao/3.0 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -187,6 +188,28 @@ st.markdown(
         font-size: 0.78rem;
         margin-bottom: 1rem;
     }
+    .bh-card-title {
+        font-size: 1.08rem;
+        font-weight: 700;
+        line-height: 1.3;
+        margin: 0.25rem 0 0.65rem 0;
+        color: var(--ink);
+    }
+    .bh-abstract-box {
+        background: #FAF8F3;
+        border-left: 4px solid var(--bauhaus-blue);
+        padding: 0.65rem 0.85rem;
+        margin: 0.5rem 0 0.8rem 0;
+        line-height: 1.55;
+        font-size: 0.95rem;
+    }
+    mark.bh-hl {
+        background-color: var(--bauhaus-yellow);
+        color: var(--ink);
+        font-weight: 700;
+        padding: 0.04rem 0.24rem;
+        border-bottom: 2px solid var(--ink);
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -202,7 +225,7 @@ st.markdown(
         <div class="bh-title-box">
             <div class="bh-kicker">COMUNICAÇÃO POLÍTICA // CIÊNCIA POLÍTICA // ESTUDOS DIGITAIS</div>
             <h1 class="bh-title">Monitor Bibliográfico sobre Polarização e Desinformação</h1>
-            <div class="bh-sub">Consulta multi-base (OpenAlex e Crossref), recorte de 300 periódicos, refino pós-busca e exportação APA 7 / BibTeX.</div>
+            <div class="bh-sub">Consulta multi-base (OpenAlex e Crossref), recorte de 300 periódicos, refino pós-busca com destaque visual e exportação APA 7 / BibTeX.</div>
         </div>
     </div>
     """,
@@ -248,6 +271,74 @@ def _normalizar(texto):
         return ""
     nfkd = unicodedata.normalize("NFKD", str(texto))
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
+
+
+def _dividir_termos(texto_filtro):
+    if not texto_filtro or not texto_filtro.strip():
+        return []
+    partes = texto_filtro.replace(";", ",").split(",")
+    return [_normalizar(p.strip()) for p in partes if p.strip()]
+
+
+def destacar_termos_html(texto, termos_normalizados):
+    """Destaca ocorrências de termos no texto original preservando acentos/maiúsculas e escapando HTML."""
+    if not texto:
+        return ""
+    texto_str = str(texto)
+    if not termos_normalizados:
+        return html.escape(texto_str)
+
+    # Mapeia cada caractere do texto normalizado para o índice correspondente no texto original
+    norm_chars = []
+    idx_map = []
+    for orig_idx, ch in enumerate(texto_str):
+        decomposed = unicodedata.normalize("NFKD", ch)
+        for sub_ch in decomposed:
+            if not unicodedata.combining(sub_ch):
+                norm_chars.append(sub_ch.lower())
+                idx_map.append(orig_idx)
+
+    texto_norm = "".join(norm_chars)
+    intervalos = []
+
+    for termo_item in sorted(set(termos_normalizados), key=len, reverse=True):
+        if not termo_item:
+            continue
+        start = 0
+        t_len = len(termo_item)
+        while True:
+            pos = texto_norm.find(termo_item, start)
+            if pos == -1:
+                break
+            orig_ini = idx_map[pos]
+            orig_fim = idx_map[pos + t_len - 1] + 1
+            intervalos.append((orig_ini, orig_fim))
+            start = pos + t_len
+
+    if not intervalos:
+        return html.escape(texto_str)
+
+    # Mescla intervalos sobrepostos
+    intervalos.sort()
+    mesclados = [intervalos[0]]
+    for ini, fim in intervalos[1:]:
+        ult_ini, ult_fim = mesclados[-1]
+        if ini <= ult_fim:
+            mesclados[-1] = (ult_ini, max(ult_fim, fim))
+        else:
+            mesclados.append((ini, fim))
+
+    partes_html = []
+    cursor = 0
+    for ini, fim in mesclados:
+        if cursor < ini:
+            partes_html.append(html.escape(texto_str[cursor:ini]))
+        partes_html.append(f'<mark class="bh-hl">{html.escape(texto_str[ini:fim])}</mark>')
+        cursor = fim
+    if cursor < len(texto_str):
+        partes_html.append(html.escape(texto_str[cursor:]))
+
+    return "".join(partes_html)
 
 
 @st.cache_data(ttl=86400)
@@ -461,11 +552,31 @@ def ordenar_ranking_papers(df, sort_by):
     return df_ord.reset_index(drop=True)
 
 
-def filtrar_nos_resultados(df, filtro_autor="", filtro_instituicao=""):
+def filtrar_nos_resultados(
+    df,
+    filtro_palavras="",
+    modo_palavras="Qualquer termo (OU)",
+    filtro_autor="",
+    filtro_instituicao="",
+):
     if df.empty:
         return df
 
     mask = pd.Series(True, index=df.index)
+
+    termos_titulo_resumo = _dividir_termos(filtro_palavras)
+    if termos_titulo_resumo:
+        col_texto = (
+            df["Título"].fillna("") + " " + df["Abstract"].fillna("")
+        ).apply(_normalizar)
+        if modo_palavras == "Todos os termos (E)":
+            for termo_item in termos_titulo_resumo:
+                mask = mask & col_texto.str.contains(termo_item, regex=False, na=False)
+        else:
+            mask_ou = pd.Series(False, index=df.index)
+            for termo_item in termos_titulo_resumo:
+                mask_ou = mask_ou | col_texto.str.contains(termo_item, regex=False, na=False)
+            mask = mask & mask_ou
 
     if filtro_autor.strip():
         alvo_autor = _normalizar(filtro_autor.strip())
@@ -589,30 +700,49 @@ df_rankeado = ordenar_ranking_papers(df_tematico, ordenacao)
 
 # --- PAINEL PRINCIPAL ---
 if not df_rankeado.empty:
-    with st.expander("REFINAR RESULTADOS POR AUTOR OU INSTITUIÇÃO (SOBRE A BUSCA ATUAL)", expanded=False):
+    with st.expander("REFINAR RESULTADOS (TÍTULO / RESUMO, AUTOR OU INSTITUIÇÃO)", expanded=True):
+        p_col1, p_col2 = st.columns([3, 1])
+        with p_col1:
+            filtro_palavras_pos = st.text_input(
+                "Palavras-chave no título e no resumo (separe por vírgula):",
+                placeholder="Ex.: affective polarization, whatsapp, youtube, fact-checking...",
+                key="filtro_palavras_pos",
+            )
+        with p_col2:
+            modo_palavras_pos = st.selectbox(
+                "Critério entre palavras:",
+                options=["Qualquer termo (OU)", "Todos os termos (E)"],
+                key="modo_palavras_pos",
+            )
+
         f_col1, f_col2 = st.columns(2)
         with f_col1:
             filtro_autor_pos = st.text_input(
-                "Filtrar por autor ou sobrenome nos resultados:",
+                "Filtrar por autor ou sobrenome:",
                 placeholder="Ex.: Schuliaquer, Bennett, Iyengar...",
                 key="filtro_autor_pos",
             )
         with f_col2:
             filtro_inst_pos = st.text_input(
-                "Filtrar por universidade / instituição nos resultados:",
+                "Filtrar por universidade / instituição:",
                 placeholder="Ex.: University of Buenos Aires, UNSAM, UFSM...",
                 key="filtro_inst_pos",
             )
-    if "filtro_autor_pos" not in st.session_state:
-        filtro_autor_pos = ""
-    if "filtro_inst_pos" not in st.session_state:
-        filtro_inst_pos = ""
+
+    palavras_ativas = st.session_state.get("filtro_palavras_pos", "").strip()
+    modo_ativo = st.session_state.get("modo_palavras_pos", "Qualquer termo (OU)")
+    autor_ativo = st.session_state.get("filtro_autor_pos", "").strip()
+    inst_ativa = st.session_state.get("filtro_inst_pos", "").strip()
 
     df = filtrar_nos_resultados(
         df_rankeado,
-        filtro_autor=filtro_autor_pos,
-        filtro_instituicao=filtro_inst_pos,
+        filtro_palavras=palavras_ativas,
+        modo_palavras=modo_ativo,
+        filtro_autor=autor_ativo,
+        filtro_instituicao=inst_ativa,
     )
+
+    termos_destaque = _dividir_termos(palavras_ativas)
 
     escopo_txt = f"{len(nomes_ativos)} periódicos" if nomes_ativos else "Base aberta"
     ordem_txt = {
@@ -622,10 +752,12 @@ if not df_rankeado.empty:
     }[ordenacao]
 
     refino_partes = []
-    if filtro_autor_pos.strip():
-        refino_partes.append(f"Autor: {filtro_autor_pos.strip()}")
-    if filtro_inst_pos.strip():
-        refino_partes.append(f"Instituição: {filtro_inst_pos.strip()}")
+    if palavras_ativas:
+        refino_partes.append(f"Título/Resumo: {palavras_ativas}")
+    if autor_ativo:
+        refino_partes.append(f"Autor: {autor_ativo}")
+    if inst_ativa:
+        refino_partes.append(f"Instituição: {inst_ativa}")
     refino_str = (" | " + " | ".join(refino_partes)) if refino_partes else ""
 
     st.markdown(
@@ -646,7 +778,13 @@ if not df_rankeado.empty:
     if not df.empty:
         for rank_idx, row in df.iterrows():
             posicao = rank_idx + 1
-            with st.expander(f"#{posicao}  [{row['Ano']}] {row['Título']}  —  {row['Citações']} citações"):
+            titulo_destacado = destacar_termos_html(row["Título"], termos_destaque)
+            resumo_destacado = destacar_termos_html(row["Abstract"], termos_destaque)
+
+            with st.expander(
+                f"#{posicao}  [{row['Ano']}] {row['Título']}  —  {row['Citações']} citações",
+                expanded=bool(termos_destaque),
+            ):
                 oa_badge = (
                     '<span class="bh-tag-oa">PDF ABERTO</span>'
                     if row["Acesso Aberto"] == "Sim"
@@ -658,9 +796,10 @@ if not df_rankeado.empty:
                         <span class="bh-tag">RANKING: #{posicao}</span>
                         <span class="bh-tag">ANO: {row['Ano']}</span>
                         <span class="bh-tag">CITAÇÕES: {row['Citações']}</span>
-                        <span class="bh-tag">{row['Periódico']}</span>
+                        <span class="bh-tag">{html.escape(str(row['Periódico']))}</span>
                         {oa_badge}
                     </div>
+                    <div class="bh-card-title">{titulo_destacado}</div>
                     """,
                     unsafe_allow_html=True,
                 )
@@ -671,7 +810,11 @@ if not df_rankeado.empty:
                     st.markdown(f"**DOI:** [{row['DOI']}]({row['DOI']})")
                 if row["Link PDF"]:
                     st.markdown(f"**Texto Completo:** [Abrir PDF]({row['Link PDF']})")
-                st.write("**Resumo:**", row["Abstract"])
+
+                st.markdown(
+                    f'<div class="bh-abstract-box"><strong>Resumo:</strong> {resumo_destacado}</div>',
+                    unsafe_allow_html=True,
+                )
 
                 if row["DOI"]:
                     c1, c2 = st.columns(2)
@@ -707,8 +850,8 @@ if not df_rankeado.empty:
                 )
     else:
         st.info(
-            "Nenhum artigo da busca atual corresponde ao filtro de autor ou instituição digitado. "
-            "Limpe o campo ou aumente a quantidade de papers na barra lateral."
+            "Nenhum artigo da busca atual corresponde aos filtros aplicados. "
+            "Limpe algum campo ou aumente a quantidade de papers na barra lateral."
         )
 else:
     if erros_ocorridos:

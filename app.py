@@ -719,13 +719,13 @@ if not df_rankeado.empty:
         with f_col1:
             filtro_autor_pos = st.text_input(
                 "Filtrar por autor ou sobrenome:",
-                placeholder="Ex.: Schuliaquer, Bennett, Iyengar...",
+                placeholder="Ex.: Waisbord, Bennett, Iyengar...",
                 key="filtro_autor_pos",
             )
         with f_col2:
             filtro_inst_pos = st.text_input(
                 "Filtrar por universidade / instituição:",
-                placeholder="Ex.: University of Buenos Aires, UNSAM, UFSM...",
+                placeholder="Ex.: Universidad de Buenos Aires, UNSAM, Columbia...",
                 key="filtro_inst_pos",
             )
 

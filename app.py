@@ -9,7 +9,7 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "MonitorPolarizacaoDesinformacao/2.2 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "MonitorPolarizacaoDesinformacao/2.5 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -201,7 +201,7 @@ st.markdown(
         <div class="bh-title-box">
             <div class="bh-kicker">COMUNICAÇÃO POLÍTICA // CIÊNCIA POLÍTICA // ESTUDOS DIGITAIS</div>
             <h1 class="bh-title">Monitor Bibliográfico sobre Polarização e Desinformação</h1>
-            <div class="bh-sub">Consulta multi-base (OpenAlex, Semantic Scholar, Crossref), recorte de 300 periódicos, busca por autor e universidade, e exportação APA 7 / BibTeX.</div>
+            <div class="bh-sub">Consulta multi-base (OpenAlex, Semantic Scholar, Crossref), recorte de 300 periódicos e exportação APA 7 / BibTeX.</div>
         </div>
     </div>
     """,
@@ -261,7 +261,7 @@ def obter_citacao(doi_url, estilo="bibtex"):
         return "Erro de conexão com o Crossref."
 
 
-def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple, autor_filtro, universidade_filtro):
+def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     campo, direcao = sort_by.split(":")
     filtros = [f"publication_year:>{year - 1}"]
     if oa_only:
@@ -269,19 +269,13 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple, autor
     if issns_tuple:
         issns_recorte = list(issns_tuple)[:50]
         filtros.append("primary_location.source.issn:" + "|".join(issns_recorte))
-    if autor_filtro.strip():
-        filtros.append(f"authorships.author.display_name.search:{autor_filtro.strip()}")
-    if universidade_filtro.strip():
-        filtros.append(f"authorships.institutions.display_name.search:{universidade_filtro.strip()}")
 
     params = {
+        "search": query,
+        "filter": ",".join(filtros),
         "per-page": min(int(limit), 100),
         "mailto": "lucas.missau@ufsm.br",
     }
-    if query.strip():
-        params["search"] = query.strip()
-    if filtros:
-        params["filter"] = ",".join(filtros)
     if OPENALEX_API_KEY:
         params["api_key"] = OPENALEX_API_KEY
     if campo != "relevance_score":
@@ -303,7 +297,6 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple, autor
                 nome_inst = inst.get("display_name")
                 if nome_inst and nome_inst not in instituicoes_todos:
                     instituicoes_todos.append(nome_inst)
-        instituicoes_str = " | ".join(instituicoes_todos[:4])
 
         revista = w.get("primary_location", {}) or {}
         source = revista.get("source", {}) or {}
@@ -322,7 +315,7 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple, autor
             "Título": w.get("title", "Sem título"),
             "Autores": autores_str,
             "Autores_Completos": ", ".join(autores_todos),
-            "Instituições": instituicoes_str,
+            "Instituições": " | ".join(instituicoes_todos[:4]),
             "Ano": w.get("publication_year"),
             "Periódico": nome_revista,
             "Citações": w.get("cited_by_count", 0),
@@ -337,9 +330,8 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple, autor
 
 def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revistas):
     url = "https://api.semanticscholar.org/graph/v1/paper/search"
-    query_ss = query.strip() if query.strip() else "political polarization"
     params = {
-        "query": query_ss,
+        "query": query,
         "year": f"{year}-2026",
         "limit": min(int(limit), 100),
         "fields": "title,authors,year,venue,citationCount,externalIds,isOpenAccess,openAccessPdf,abstract",
@@ -387,7 +379,7 @@ def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revi
     return df
 
 
-def _consultar_crossref(query, year, sort_by, limit, issns_tuple, autor_filtro, universidade_filtro):
+def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
     url = "https://api.crossref.org/works"
     filtros = [f"from-pub-date:{year}-01-01", "type:journal-article"]
     for issn in list(issns_tuple)[:30]:
@@ -398,9 +390,8 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple, autor_filtro, 
         "publication_date:desc": "published",
         "relevance_score:desc": "relevance",
     }
-    partes_query = [p for p in [query.strip(), autor_filtro.strip(), universidade_filtro.strip()] if p]
     params = {
-        "query": " ".join(partes_query) if partes_query else "political polarization",
+        "query": query,
         "filter": ",".join(filtros),
         "rows": min(int(limit), 100),
         "sort": sort_map.get(sort_by, "relevance"),
@@ -457,18 +448,7 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple, autor_filtro, 
 
 
 @st.cache_data(ttl=3600, show_spinner="Consultando bases bibliográficas...")
-def buscar_papers(
-    query,
-    year,
-    sort_by,
-    oa_only,
-    limit,
-    issns_tuple,
-    nomes_revistas_tuple,
-    fonte_preferida,
-    autor_filtro,
-    universidade_filtro,
-):
+def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revistas_tuple, fonte_preferida):
     query_limpa = query.replace('"', "").strip()
     erros = []
 
@@ -481,17 +461,11 @@ def buscar_papers(
     for base in ordem_tentativas:
         try:
             if base == "OpenAlex":
-                df = _consultar_openalex(
-                    query_limpa, year, sort_by, oa_only, limit, issns_tuple, autor_filtro, universidade_filtro
-                )
+                df = _consultar_openalex(query_limpa, year, sort_by, oa_only, limit, issns_tuple)
             elif base == "Semantic Scholar":
-                df = _consultar_semantic_scholar(
-                    query_limpa, year, sort_by, oa_only, limit, nomes_revistas_tuple
-                )
+                df = _consultar_semantic_scholar(query_limpa, year, sort_by, oa_only, limit, nomes_revistas_tuple)
             else:
-                df = _consultar_crossref(
-                    query_limpa, year, sort_by, limit, issns_tuple, autor_filtro, universidade_filtro
-                )
+                df = _consultar_crossref(query_limpa, year, sort_by, limit, issns_tuple)
 
             if not df.empty:
                 return df, base, erros
@@ -501,35 +475,14 @@ def buscar_papers(
     return pd.DataFrame(), "Nenhuma", erros
 
 
-def aplicar_filtros_locais(
-    df,
-    filtrar_foco=True,
-    excluir_ruido_tecnico=True,
-    autor_filtro="",
-    universidade_filtro="",
-):
+def filtrar_relevancia_tematica(df, filtrar_foco=True, excluir_ruido_tecnico=True):
     if df.empty:
         return df
 
+    texto_base = (df["Título"].fillna("") + " " + df["Abstract"].fillna("")).str.lower()
     mask = pd.Series(True, index=df.index)
 
-    if autor_filtro.strip():
-        termo_autor = autor_filtro.strip().lower()
-        campo_autor = (
-            df["Autores_Completos"].fillna("") + " " + df["Autores"].fillna("")
-        ).str.lower()
-        mask = mask & campo_autor.str.contains(termo_autor, regex=False, na=False)
-
-    if universidade_filtro.strip():
-        termo_inst = universidade_filtro.strip().lower()
-        campo_inst = (
-            df["Instituições"].fillna("") + " " + df["Abstract"].fillna("") + " " + df["Título"].fillna("")
-        ).str.lower()
-        mask = mask & campo_inst.str.contains(termo_inst, regex=False, na=False)
-
-    texto_base = (df["Título"].fillna("") + " " + df["Abstract"].fillna("")).str.lower()
-
-    if filtrar_foco and not autor_filtro.strip():
+    if filtrar_foco:
         padrao_foco = "|".join(TERMOS_POLARIZACAO)
         mask = mask & texto_base.str.contains(padrao_foco, regex=True, na=False)
 
@@ -542,22 +495,11 @@ def aplicar_filtros_locais(
 
 # --- BARRA LATERAL ---
 with st.sidebar:
-    st.markdown("### 01 // CONSULTA E AUTORIA")
+    st.markdown("### 01 // CONSULTA")
     termo = st.text_input(
         "Palavras-chave (polarização / desinformação)",
         value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política" OR disinformation)',
     )
-
-    autor_ativo = st.text_input(
-        "Autor ou sobrenome",
-        placeholder="Ex.: Schuliaquer, Bennett, Iyengar...",
-    )
-
-    universidade_filtro = st.text_input(
-        "Universidade / Instituição",
-        placeholder="Ex.: University of Buenos Aires, UNSAM, UFSM...",
-    )
-
     ano_inicio = st.slider("Publicados a partir de:", 2015, 2026, 2023)
 
     fonte_preferida = st.selectbox(
@@ -645,37 +587,26 @@ df_bruto, base_usada, erros_ocorridos = buscar_papers(
     tuple(issns_ativos),
     tuple(nomes_ativos),
     fonte_preferida,
-    autor_ativo,
-    universidade_filtro,
 )
 
-df = aplicar_filtros_locais(
+df = filtrar_relevancia_tematica(
     df_bruto,
     filtrar_foco=exigir_foco_polarizacao,
     excluir_ruido_tecnico=bloquear_ruido_tecnico,
-    autor_filtro=autor_ativo,
-    universidade_filtro=universidade_filtro,
 )
 
 # --- PAINEL PRINCIPAL ---
 if not df.empty:
     escopo_txt = f"{len(nomes_ativos)} periódicos" if nomes_ativos else "Base aberta"
-    extra_txt = []
-    if autor_ativo.strip():
-        extra_txt.append(f"Autor: {autor_ativo.strip()}")
-    if universidade_filtro.strip():
-        extra_txt.append(f"Instituição: {universidade_filtro.strip()}")
-    extra_str = (" | " + " | ".join(extra_txt)) if extra_txt else ""
-
     st.markdown(
         f'<div class="bh-status-strip">FONTE: <strong>{base_usada.upper()}</strong> &nbsp;|&nbsp; '
-        f'ESCOPO: <strong>{escopo_txt.upper()}</strong>{extra_str.upper()} &nbsp;|&nbsp; '
+        f'ESCOPO: <strong>{escopo_txt.upper()}</strong> &nbsp;|&nbsp; '
         f'EXIBIDOS: <strong>{len(df)} DE {len(df_bruto)}</strong></div>',
         unsafe_allow_html=True,
     )
 
     col1, col2, col3 = st.columns(3)
-    col1.metric("Artigos Selecionados", len(df))
+    col1.metric("Artigos Filtrados", len(df))
     col2.metric("Média de Citações", round(df["Citações"].mean(), 1))
     col3.metric("Com PDF Aberto", len(df[df["Acesso Aberto"] == "Sim"]))
 
@@ -744,7 +675,7 @@ else:
     if erros_ocorridos:
         st.warning(
             f"Falha de conexão nas bases tentadas ({', '.join(erros_ocorridos)}). "
-            "Tente trocar a base na barra lateral ou ajustar os filtros de autor/instituição."
+            "Tente trocar a base na barra lateral ou ajustar os filtros de periódicos."
         )
     else:
         st.warning("Nenhum artigo encontrado com esses critérios.")

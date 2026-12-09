@@ -9,7 +9,7 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "MonitorPolarizacaoDesinformacao/2.6 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "MonitorPolarizacaoDesinformacao/2.7 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -201,7 +201,7 @@ st.markdown(
         <div class="bh-title-box">
             <div class="bh-kicker">COMUNICAÇÃO POLÍTICA // CIÊNCIA POLÍTICA // ESTUDOS DIGITAIS</div>
             <h1 class="bh-title">Monitor Bibliográfico sobre Polarização e Desinformação</h1>
-            <div class="bh-sub">Consulta multi-base (OpenAlex, Semantic Scholar, Crossref), recorte de 300 periódicos e exportação APA 7 / BibTeX.</div>
+            <div class="bh-sub">Consulta multi-base (OpenAlex e Crossref), recorte de 300 periódicos e exportação APA 7 / BibTeX.</div>
         </div>
     </div>
     """,
@@ -328,57 +328,6 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     return pd.DataFrame(lista_papers)
 
 
-def _consultar_semantic_scholar(query, year, sort_by, oa_only, limit, nomes_revistas):
-    url = "https://api.semanticscholar.org/graph/v1/paper/search"
-    params = {
-        "query": query,
-        "year": f"{year}-2026",
-        "limit": min(int(limit), 100),
-        "fields": "title,authors,year,venue,citationCount,externalIds,isOpenAccess,openAccessPdf,abstract",
-    }
-    if oa_only:
-        params["openAccessPdf"] = ""
-    if nomes_revistas:
-        params["venue"] = ",".join(list(nomes_revistas)[:25])
-
-    resp = requests.get(url, params=params, headers=HEADERS_API, timeout=15)
-    resp.raise_for_status()
-    dados = resp.json().get("data", [])
-
-    lista_papers = []
-    for p in dados:
-        autores_raw = p.get("authors") or []
-        autores_todos = [a.get("name", "") for a in autores_raw if a.get("name")]
-        autores_str = ", ".join(autores_todos[:4]) + (" et al." if len(autores_todos) > 4 else "")
-
-        doi_raw = (p.get("externalIds") or {}).get("DOI", "")
-        doi_url = f"https://doi.org/{doi_raw}" if doi_raw else ""
-        pdf_info = p.get("openAccessPdf") or {}
-
-        lista_papers.append({
-            "Título": p.get("title") or "Sem título",
-            "Autores": autores_str or "Autor não informado",
-            "Autores_Completos": ", ".join(autores_todos),
-            "Instituições": "",
-            "Ano": p.get("year") or year,
-            "Periódico": p.get("venue") or "Periódico / Repositório",
-            "Citações": p.get("citationCount") or 0,
-            "DOI": doi_url,
-            "Acesso Aberto": "Sim" if p.get("isOpenAccess") else "Não",
-            "Link PDF": pdf_info.get("url", ""),
-            "Abstract": p.get("abstract") or "Resumo não disponível na base.",
-            "Fonte": "Semantic Scholar",
-        })
-
-    df = pd.DataFrame(lista_papers)
-    if not df.empty:
-        if sort_by == "cited_by_count:desc":
-            df = df.sort_values(by="Citações", ascending=False)
-        elif sort_by == "publication_date:desc":
-            df = df.sort_values(by=["Ano", "Citações"], ascending=[False, False])
-    return df
-
-
 def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
     url = "https://api.crossref.org/works"
     filtros = [f"from-pub-date:{year}-01-01", "type:journal-article"]
@@ -448,13 +397,13 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
 
 
 @st.cache_data(ttl=3600, show_spinner="Consultando bases bibliográficas...")
-def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revistas_tuple, fonte_preferida):
+def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, fonte_preferida):
     query_limpa = query.replace('"', "").strip()
     erros = []
 
     ordem_tentativas = (
-        ["OpenAlex", "Semantic Scholar", "Crossref"]
-        if fonte_preferida == "Automática (OpenAlex -> Semantic Scholar -> Crossref)"
+        ["OpenAlex", "Crossref"]
+        if fonte_preferida == "Automática (OpenAlex -> Crossref)"
         else [fonte_preferida]
     )
 
@@ -462,8 +411,6 @@ def buscar_papers(query, year, sort_by, oa_only, limit, issns_tuple, nomes_revis
         try:
             if base == "OpenAlex":
                 df = _consultar_openalex(query_limpa, year, sort_by, oa_only, limit, issns_tuple)
-            elif base == "Semantic Scholar":
-                df = _consultar_semantic_scholar(query_limpa, year, sort_by, oa_only, limit, nomes_revistas_tuple)
             else:
                 df = _consultar_crossref(query_limpa, year, sort_by, limit, issns_tuple)
 
@@ -505,9 +452,8 @@ with st.sidebar:
     fonte_preferida = st.selectbox(
         "Base de dados:",
         options=[
-            "Automática (OpenAlex -> Semantic Scholar -> Crossref)",
+            "Automática (OpenAlex -> Crossref)",
             "OpenAlex",
-            "Semantic Scholar",
             "Crossref",
         ],
     )
@@ -586,7 +532,6 @@ df_bruto, base_usada, erros_ocorridos = buscar_papers(
     apenas_oa,
     limite,
     tuple(issns_ativos),
-    tuple(nomes_ativos),
     fonte_preferida,
 )
 

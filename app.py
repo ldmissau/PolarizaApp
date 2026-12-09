@@ -10,7 +10,7 @@ from periodicos_catalogo import (
 )
 
 HEADERS_API = {
-    "User-Agent": "MonitorPolarizacaoDesinformacao/2.8 (mailto:lucas.missau@ufsm.br)"
+    "User-Agent": "MonitorPolarizacaoDesinformacao/2.9 (mailto:lucas.missau@ufsm.br)"
 }
 
 OPENALEX_API_KEY = st.secrets.get("OPENALEX_API_KEY", "") if hasattr(st, "secrets") else ""
@@ -187,13 +187,6 @@ st.markdown(
         font-size: 0.78rem;
         margin-bottom: 1rem;
     }
-    .bh-pos-filter {
-        background: var(--bg-card);
-        border: 2px solid var(--ink);
-        padding: 0.85rem 1rem;
-        margin-bottom: 1rem;
-        box-shadow: 3px 3px 0px var(--ink);
-    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -282,13 +275,14 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     if oa_only:
         filtros.append("is_oa:true")
     if issns_tuple:
-        issns_recorte = list(issns_tuple)[:50]
-        filtros.append("primary_location.source.issn:" + "|".join(issns_recorte))
+        issns_recorte = [i.strip() for i in issns_tuple if i and i.strip()][:50]
+        if issns_recorte:
+            filtros.append("primary_location.source.issn:" + "|".join(issns_recorte))
 
     params = {
         "search": query,
         "filter": ",".join(filtros),
-        "per-page": min(int(limit), 100),
+        "per-page": min(max(int(limit), 10), 200),
         "mailto": "lucas.missau@ufsm.br",
     }
     if OPENALEX_API_KEY:
@@ -296,7 +290,7 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
     if campo != "relevance_score":
         params["sort"] = f"{campo}:{direcao}"
 
-    resp = requests.get("https://api.openalex.org/works", params=params, headers=HEADERS_API, timeout=12)
+    resp = requests.get("https://api.openalex.org/works", params=params, headers=HEADERS_API, timeout=15)
     resp.raise_for_status()
     resultados = resp.json().get("results", [])
 
@@ -331,9 +325,9 @@ def _consultar_openalex(query, year, sort_by, oa_only, limit, issns_tuple):
             "Autores": autores_str,
             "Autores_Completos": ", ".join(autores_todos),
             "Instituições": " | ".join(instituicoes_todos[:4]),
-            "Ano": w.get("publication_year"),
+            "Ano": w.get("publication_year") or 0,
             "Periódico": nome_revista,
-            "Citações": w.get("cited_by_count", 0),
+            "Citações": int(w.get("cited_by_count") or 0),
             "DOI": w.get("doi", ""),
             "Acesso Aberto": "Sim" if w.get("open_access", {}).get("is_oa") else "Não",
             "Link PDF": w.get("open_access", {}).get("oa_url", ""),
@@ -357,7 +351,7 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
     params = {
         "query": query,
         "filter": ",".join(filtros),
-        "rows": min(int(limit), 100),
+        "rows": min(max(int(limit), 10), 200),
         "sort": sort_map.get(sort_by, "relevance"),
         "order": "desc",
     }
@@ -399,9 +393,9 @@ def _consultar_crossref(query, year, sort_by, limit, issns_tuple):
             "Autores": autores_str or "Autor não informado",
             "Autores_Completos": ", ".join(autores_todos),
             "Instituições": " | ".join(inst_todos[:4]),
-            "Ano": ano_pub,
+            "Ano": int(ano_pub) if str(ano_pub).isdigit() else 0,
             "Periódico": revista_list[0],
-            "Citações": item.get("is-referenced-by-count", 0),
+            "Citações": int(item.get("is-referenced-by-count") or 0),
             "DOI": f"https://doi.org/{doi_raw}" if doi_raw else "",
             "Acesso Aberto": "Não",
             "Link PDF": "",
@@ -455,6 +449,18 @@ def filtrar_relevancia_tematica(df, filtrar_foco=True, excluir_ruido_tecnico=Tru
     return df[mask].reset_index(drop=True)
 
 
+def ordenar_ranking_papers(df, sort_by):
+    if df.empty:
+        return df.reset_index(drop=True)
+
+    df_ord = df.copy()
+    if sort_by == "cited_by_count:desc":
+        df_ord = df_ord.sort_values(by=["Citações", "Ano"], ascending=[False, False], kind="mergesort")
+    elif sort_by == "publication_date:desc":
+        df_ord = df_ord.sort_values(by=["Ano", "Citações"], ascending=[False, False], kind="mergesort")
+    return df_ord.reset_index(drop=True)
+
+
 def filtrar_nos_resultados(df, filtro_autor="", filtro_instituicao=""):
     if df.empty:
         return df
@@ -478,7 +484,7 @@ def filtrar_nos_resultados(df, filtro_autor="", filtro_instituicao=""):
     return df[mask].reset_index(drop=True)
 
 
-# --- BARRA LATERAL (FOCO NA CONSULTA) ---
+# --- BARRA LATERAL ---
 with st.sidebar:
     st.markdown("### 01 // CONSULTA E BASE")
     termo = st.text_input(
@@ -497,7 +503,7 @@ with st.sidebar:
     )
 
     ordenacao = st.selectbox(
-        "Ordenação dos resultados:",
+        "Ordenação / Ranking dos artigos:",
         options=["relevance_score:desc", "cited_by_count:desc", "publication_date:desc"],
         format_func=lambda x: {
             "relevance_score:desc": "Relevância do Termo",
@@ -506,7 +512,7 @@ with st.sidebar:
         }[x],
     )
 
-    limite = st.number_input("Quantidade de papers:", min_value=10, max_value=100, value=25)
+    limite = st.number_input("Quantidade de papers:", min_value=10, max_value=200, value=50, step=10)
 
     st.markdown("---")
     st.markdown("### 02 // PERIÓDICOS")
@@ -579,9 +585,10 @@ df_tematico = filtrar_relevancia_tematica(
     excluir_ruido_tecnico=bloquear_ruido_tecnico,
 )
 
+df_rankeado = ordenar_ranking_papers(df_tematico, ordenacao)
+
 # --- PAINEL PRINCIPAL ---
-if not df_tematico.empty:
-    # Refino pós-busca sobre os resultados já retornados
+if not df_rankeado.empty:
     with st.expander("REFINAR RESULTADOS POR AUTOR OU INSTITUIÇÃO (SOBRE A BUSCA ATUAL)", expanded=False):
         f_col1, f_col2 = st.columns(2)
         with f_col1:
@@ -602,7 +609,7 @@ if not df_tematico.empty:
         filtro_inst_pos = ""
 
     df = filtrar_nos_resultados(
-        df_tematico,
+        df_rankeado,
         filtro_autor=filtro_autor_pos,
         filtro_instituicao=filtro_inst_pos,
     )
@@ -637,8 +644,9 @@ if not df_tematico.empty:
     st.markdown("<br>", unsafe_allow_html=True)
 
     if not df.empty:
-        for idx, row in df.iterrows():
-            with st.expander(f"[{row['Ano']}] {row['Título']}  —  {row['Citações']} citações"):
+        for rank_idx, row in df.iterrows():
+            posicao = rank_idx + 1
+            with st.expander(f"#{posicao}  [{row['Ano']}] {row['Título']}  —  {row['Citações']} citações"):
                 oa_badge = (
                     '<span class="bh-tag-oa">PDF ABERTO</span>'
                     if row["Acesso Aberto"] == "Sim"
@@ -647,6 +655,7 @@ if not df_tematico.empty:
                 st.markdown(
                     f"""
                     <div class="bh-meta-bar">
+                        <span class="bh-tag">RANKING: #{posicao}</span>
                         <span class="bh-tag">ANO: {row['Ano']}</span>
                         <span class="bh-tag">CITAÇÕES: {row['Citações']}</span>
                         <span class="bh-tag">{row['Periódico']}</span>
@@ -667,10 +676,10 @@ if not df_tematico.empty:
                 if row["DOI"]:
                     c1, c2 = st.columns(2)
                     with c1:
-                        if st.button("Gerar APA 7", key=f"apa_{idx}"):
+                        if st.button("Gerar APA 7", key=f"apa_{rank_idx}"):
                             st.code(obter_citacao(row["DOI"], "apa"), language="text")
                     with c2:
-                        if st.button("Gerar BibTeX", key=f"bib_{idx}"):
+                        if st.button("Gerar BibTeX", key=f"bib_{rank_idx}"):
                             st.code(obter_citacao(row["DOI"], "bibtex"), language="bibtex")
 
         st.markdown("---")

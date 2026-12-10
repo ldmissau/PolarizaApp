@@ -294,6 +294,9 @@ TERMOS_RUIDO_TECNICO = [
     "magnet",
     "wavelength",
     "plasma",
+    "temperature", 
+    "conductor", 
+    "polsrization-independent"
 ]
 
 

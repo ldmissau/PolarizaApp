@@ -636,7 +636,7 @@ with st.sidebar:
         "Palavras-chave (polarização / desinformação)",
         value='("political polarization" OR "political polarisation" OR "polarización política" OR "polarização política" OR disinformation)',
     )
-    ano_inicio = st.slider("Publicados a partir de:", 2015, 2026, 2023)
+    ano_inicio = st.slider("Publicados a partir de:", 2000, 2026, 2026)
 
     fonte_preferida = st.selectbox(
         "Base de dados:",

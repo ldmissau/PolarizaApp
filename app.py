@@ -895,3 +895,30 @@ else:
         )
     else:
         st.warning("Nenhum artigo encontrado com esses critérios.")
+
+st.markdown("---")
+st.markdown(
+    """
+    <div style="background:#FFFFFF; border:2px solid #121212; padding:1rem 1.25rem; margin-top:1rem; box-shadow:3px 3px 0px #121212;">
+        <div style="font-family:'IBM Plex Mono', monospace; font-size:0.75rem; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; color:#1D4E89; margin-bottom:0.4rem;">
+            NOTA METODOLÓGICA
+        </div>
+        <p style="font-size:0.9rem; line-height:1.5; margin:0 0 0.85rem 0; color:#121212;">
+            O <strong>Monitor Bibliográfico sobre Polarização e Desinformação</strong> consulta as bases abertas
+            <strong>OpenAlex</strong> e <strong>Crossref</strong> a partir de termos definidos na busca, com opção de recorte em um
+            catálogo curado de <strong>300 periódicos</strong> organizados em três blocos: Comunicação Política &amp; Plataformas,
+            Ciência Política &amp; Comparada e América Latina (Brasil &amp; Argentina). Quando ativados, os filtros temáticos exigem
+            radicais relacionados à polarização política/afetiva ou desinformação no título ou resumo e bloqueiam ruído técnico de
+            física, óptica e engenharia. Os indicadores exibidos dependem da cobertura de metadados, resumos e citações indexados em
+            cada base no momento da consulta.
+        </p>
+        <div style="font-family:'IBM Plex Mono', monospace; font-size:0.75rem; font-weight:600; letter-spacing:0.08em; text-transform:uppercase; color:#D9381E; margin-bottom:0.35rem;">
+            COMO CITAR ESTA FERRAMENTA (APA 7)
+        </div>
+        <div style="font-family:'IBM Plex Mono', monospace; font-size:0.82rem; background:#F4F1EA; border:1.5px solid #121212; padding:0.55rem 0.75rem; color:#121212; overflow-wrap:break-word;">
+            Missau, L. R. D. (2026). <em>Monitor Bibliográfico sobre Polarização e Desinformação</em> [Aplicação web]. https://polarizaapp-4vouzahotgbjikaxzkm5wx.streamlit.app
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)

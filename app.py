@@ -916,7 +916,7 @@ st.markdown(
             COMO CITAR ESTA FERRAMENTA (APA 7)
         </div>
         <div style="font-family:'IBM Plex Mono', monospace; font-size:0.82rem; background:#F4F1EA; border:1.5px solid #121212; padding:0.55rem 0.75rem; color:#121212; overflow-wrap:break-word;">
-            Missau, L. R. D. (2026). <em>Monitor Bibliográfico sobre Polarização e Desinformação</em> [Aplicação web]. https://polarizaapp-4vouzahotgbjikaxzkm5wx.streamlit.app
+            Durr Missau, L. (2026). <em>Monitor Bibliográfico sobre Polarização e Desinformação</em> [Aplicação web]. https://polarizaapp-4vouzahotgbjikaxzkm5wx.streamlit.app
         </div>
     </div>
     """,
